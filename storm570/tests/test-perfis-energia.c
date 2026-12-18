@@ -124,9 +124,17 @@ int main(void)
 	check_cycle(0x40, 0x80);
 	check_cycle(0x68, 0x84);
 	check_cycle(0x60, 0x04);
+	check_cycle(0x08, 0x80);
 	check_unstable_selectors();
 
 	/* Each mixed pair contains individually known values. */
+	assert(select_native_mode(&dev, PLATFORM_PROFILE_PERFORMANCE) == -EBUSY);
+	dev.ec[0x07c5] = 0x08;
+	assert(select_native_mode(&dev, PLATFORM_PROFILE_PERFORMANCE) == -EBUSY);
+	dev.ec[0x0741] = 0x84;
+	assert(select_native_mode(&dev, PLATFORM_PROFILE_PERFORMANCE) == -EBUSY);
+	dev.ec[0x07c5] = 0;
+	dev.ec[0x0741] = 0;
 	assert(select_native_mode(&dev, PLATFORM_PROFILE_PERFORMANCE) == -EBUSY);
 	dev.ec[0x07c5] = 0x20;
 	dev.ec[0x0741] = 0x80;
@@ -149,6 +157,6 @@ int main(void)
 	assert(select_native_mode(&dev, PLATFORM_PROFILE_BALANCED) == -EBUSY);
 	assert(select_native_mode(&dev, PLATFORM_PROFILE_PERFORMANCE) == -EBUSY);
 	assert(dev.writes == 0);
-	puts("Ciclos V40, V42, V43, V44 e V45, estabilidade dos seletores e restrição de Turbo conferidos.");
+	puts("Ciclos V40, V42, V43, V44, V45 e V47, estabilidade dos seletores e restrição de Turbo conferidos.");
 	return 0;
 }

@@ -21,6 +21,7 @@ import os
 import re
 import string
 import sys
+import threading
 import time
 
 PROGRAMA = os.path.realpath(__file__)
@@ -324,11 +325,6 @@ def modelo_notebook():
 
 
 def read_status():
-    if STORM:
-        try:
-            return STORM.estado()
-        except (OSError, ValueError):
-            return None
     try:
         with open(core.STATUS_FILE) as f:
             s = json.load(f)
@@ -397,7 +393,9 @@ def set_perfil(nome):
             app.trocando = False
             try:
                 _, _, erro = proc.communicate_utf8_finish(resultado)
-                if not proc.get_successful():
+                if proc.get_successful():
+                    app.limpar_aviso_perfil()
+                else:
                     app.aviso_storm(erro.strip() or "A plataforma recusou a troca.")
             except GLib.Error as exc:
                 app.aviso_storm(exc.message)
@@ -405,8 +403,11 @@ def set_perfil(nome):
         try:
             proc = Gio.Subprocess.new([CORE_BIN, "perfil", nome], Gio.SubprocessFlags.STDERR_PIPE)
             app.trocando = True
+            app.geracao_perfil += 1
+            app.bloquear_perfis()
             proc.communicate_utf8_async(None, None, fim)
         except GLib.Error as exc:
+            app.trocando = False
             app.aviso_storm(exc.message)
         return
     try:
@@ -769,6 +770,8 @@ class Janela(Gtk.ApplicationWindow):
             box.pack_start(label(titulo, "seg-title"), False, False, 0)
             box.pack_start(label(desc, "seg-desc"), False, False, 0)
             rb.add(box)
+            if STORM:
+                rb.set_sensitive(False)
             rb.connect("toggled", self.on_perfil_toggled, nome)
             grupo = grupo or rb
             seg.pack_start(rb, True, True, 0)
@@ -1300,7 +1303,7 @@ class Janela(Gtk.ApplicationWindow):
                 botao.set_sensitive(perfil in NOME and (nome != "desempenho" or s["tomada"])
                                     and not getattr(self.app, "trocando", False))
             if not s:
-                self.info_storm.set_text("Leitura indisponível. Confira o modelo, o módulo V46 e os perfis nativos.")
+                self.info_storm.set_text("Leitura indisponível. Confira o modelo, o módulo V46 ou V47 e os perfis nativos.")
             elif perfil == "custom":
                 self.info_storm.set_text("Modo personalizado ou ocupado. Use o botão físico para retomar um perfil nativo.")
             else:
@@ -1413,6 +1416,8 @@ class PainelBandeja(Gtk.Window):
             rb.set_mode(False)
             cls(rb, "pop-item")
             rb.get_child().set_xalign(0)
+            if STORM:
+                rb.set_sensitive(False)
             rb.connect("toggled", self.on_item, nome)
             grupo = grupo or rb
             box.pack_start(rb, False, False, 0)
@@ -1491,6 +1496,9 @@ class App(Gtk.Application):
         self.bandeja_inicial = "--bandeja" in sys.argv
         self._aviso_versao = False
         self.hist_pendente = collections.deque(maxlen=HIST_S)
+        self.lendo_storm = False
+        self.geracao_perfil = 0
+        self.ultima_amostra = None
 
     @property
     def tem_bandeja(self):
@@ -1524,6 +1532,22 @@ class App(Gtk.Application):
         self.activate()
         if self.janela:
             self.janela.banner.show_msg(mensagem, "error")
+            self.janela.banner.kind = "perfil"
+
+    def limpar_aviso_perfil(self):
+        if self.janela and self.janela.banner.kind == "perfil":
+            self.janela.banner.hide()
+            self.janela.banner.kind = None
+
+    def bloquear_perfis(self):
+        grupos = [self.itens_perfil]
+        if self.janela:
+            grupos.append(self.janela.radios)
+        if self.painel:
+            grupos.append(self.painel.items)
+        for grupo in grupos:
+            for item in grupo.values():
+                item.set_sensitive(False)
 
     def criar_bandeja(self):
         if XApp is not None:
@@ -1542,6 +1566,8 @@ class App(Gtk.Application):
             menu = Gtk.Menu()
             for nome, titulo, _ in PERFIS_UI:
                 mi = Gtk.MenuItem(label=titulo)
+                if STORM:
+                    mi.set_sensitive(False)
                 mi.connect("activate", lambda _m, n=nome: (set_perfil(n), self.atualizar()))
                 menu.append(mi)
                 self.itens_perfil[nome] = mi
@@ -1589,7 +1615,41 @@ class App(Gtk.Application):
         self._ticks = getattr(self, "_ticks", 0) + 1
         if self._ticks % 5 == 0:
             self.versao_nova()
-        s = read_status()
+        if STORM:
+            # A leitura do EC pode demorar. Só uma coleta por vez, sem bloquear o GTK.
+            if not self.lendo_storm and not getattr(self, "trocando", False):
+                self.lendo_storm = True
+                threading.Thread(target=self.ler_storm, args=(self.geracao_perfil,), daemon=True).start()
+        else:
+            self.exibir_status(read_status())
+        return True
+
+    def ler_storm(self, geracao):
+        estado, ocupado = None, False
+        try:
+            estado = STORM.estado()
+        except STORM.WmiOcupado:
+            ocupado = True
+        except (OSError, ValueError):
+            pass
+        finally:
+            GLib.idle_add(self.receber_storm, geracao, estado, ocupado)
+
+    def receber_storm(self, geracao, estado, ocupado):
+        self.lendo_storm = False
+        if geracao != self.geracao_perfil:
+            # A consulta começou antes da troca de perfil.
+            self.atualizar()
+            return False
+        agora = time.monotonic()
+        if ocupado and self.ultima_amostra is not None and agora - self.ultima_amostra < 2.5:
+            # Não duplicar o último ponto do gráfico durante uma disputa pelo EC.
+            return False
+        self.ultima_amostra = agora if estado is not None else None
+        self.exibir_status(estado)
+        return False
+
+    def exibir_status(self, s):
         if STORM:
             for nome, item in self.itens_perfil.items():
                 item.set_sensitive(bool(s and s["perfil"] in NOME and (nome != "desempenho" or s["tomada"])))
@@ -1605,7 +1665,6 @@ class App(Gtk.Application):
             self.status_icon.set_tooltip_text(
                 f"Avell Fan · {NOME.get(s['perfil'], s['perfil'])} · CPU {s['temp_cpu']}°C · fan "
                 f"{max(s['fan1_pct'], s['fan2_pct'])}%" if s else "Avell Fan · serviço parado")
-        return True
 
 
 if __name__ == "__main__":

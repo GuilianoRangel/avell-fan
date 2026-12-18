@@ -5,11 +5,14 @@ umask 022
 cd "$(dirname "$(readlink -f "$0")")/.."
 VER=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' avell-fan)
 : "${VER:?versão ausente}"
+GUI_VER="${VER}+storm2"
+DKMS_DEB=avell-storm570-dkms_47-1+storm1_amd64.deb
+LUZ_DEB=avell-luz_0.2.0-1+storm1_amd64.deb
 mkdir -p dist/storm570
 R=$(mktemp -d)
 trap 'rm -rf "$R"' EXIT
 make -C storm570 pacotes
-cp storm570/artefatos/pacotes/avell-{storm570-dkms_46-1+storm1,luz_0.2.0-1+storm1}_amd64.deb dist/storm570/
+cp "storm570/artefatos/pacotes/$DKMS_DEB" "storm570/artefatos/pacotes/$LUZ_DEB" dist/storm570/
 install -D -m 755 avell-fan "$R/usr/bin/avell-fan"
 install -D -m 755 avell-fan-gui "$R/usr/bin/avell-fan-gui"
 share="$R/usr/share/avell-fan"
@@ -30,16 +33,16 @@ install -m 644 docs/STORM570.md "$doc/"
   cat LICENSE; } > "$doc/copyright"
 cat > "$R/DEBIAN/control" <<EOF
 Package: avell-fan-storm570
-Version: $VER+storm1
+Version: $GUI_VER
 Architecture: amd64
 Maintainer: GuilianoRangel <12092747+GuilianoRangel@users.noreply.github.com>
 Section: utils
 Priority: optional
-Depends: avell-storm570-dkms (>= 46-1), avell-storm570-dkms (<< 47), avell-luz (>= 0.2.0-1), power-profiles-daemon, python3 (>= 3.10), python3-gi, python3-gi-cairo, gir1.2-gtk-3.0
+Depends: avell-storm570-dkms (>= 46-1), avell-storm570-dkms (<< 48), avell-luz (>= 0.2.0-1), power-profiles-daemon, python3 (>= 3.10), python3-gi, python3-gi-cairo, gir1.2-gtk-3.0
 Conflicts: avell-fan
 Description: Avell Fan para STORM 570 TI NB004703 EC 1.14
  Integra perfis nativos, telemetria hwmon e Avell Luz sem o daemon tuxedo_io.
 EOF
 install -m 755 packaging/storm570-preinst "$R/DEBIAN/preinst"
 dpkg-deb --root-owner-group --build "$R" dist/storm570/
-(cd dist/storm570 && sha256sum avell-fan-storm570_"${VER}"+storm1_amd64.deb avell-{storm570-dkms_46-1+storm1,luz_0.2.0-1+storm1}_amd64.deb > SHA256SUMS)
+(cd dist/storm570 && sha256sum "avell-fan-storm570_${GUI_VER}_amd64.deb" "$DKMS_DEB" "$LUZ_DEB" > SHA256SUMS)

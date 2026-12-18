@@ -28,10 +28,10 @@ if [[ $controle_perfil != nova ]]; then
 else
     flock -n "$trava_ensaio" || { echo 'Outro ensaio está em execução.' >&2; exit 1; }
 fi
-[[ $(cat /sys/module/storm570_wmi/version) == 46 && -r $node/fan_profile_state &&
+[[ $(cat /sys/module/storm570_wmi/version) =~ ^4[67]$ && -r $node/fan_profile_state &&
    -e $node/fan_session_stop && $(cat /sys/class/dmi/id/product_sku) == NB004703 &&
    $(cat /sys/class/dmi/id/ec_firmware_release) == 1.14 ]] || {
-    echo 'Requer STORM NB004703, EC 1.14 e módulo V46.' >&2; exit 1
+    echo 'Requer STORM NB004703, EC 1.14 e módulo V46 ou V47.' >&2; exit 1
 }
 pasta_logs=../logs/linux/novos
 mkdir -p "$pasta_logs"

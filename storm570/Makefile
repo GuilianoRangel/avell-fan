@@ -2,7 +2,7 @@
 verificar: verificar-fluidez
 	@set -e; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	for case in tests/test-*.c; do \
-		$(CC) -std=c11 -Wall -Werror "$$case" -o "$$tmp/test"; "$$tmp/test"; \
+		$(CC) -std=c11 -Wall -Werror -pthread "$$case" -o "$$tmp/test"; "$$tmp/test"; \
 	done
 	bash -n linux/testar-gpu-t1-linux.sh
 	python3 linux/test_iluminacao.py

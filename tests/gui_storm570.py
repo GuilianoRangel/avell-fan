@@ -32,6 +32,39 @@ def exercise(storm):
                 for buttons in (w.radios, panel.items):
                     assert buttons["desempenho"].get_sensitive() == (profile == "desempenho")
                     assert [k for k,b in buttons.items() if b.get_active()] == ([profile] if profile in gui.NOME else [])
+            app.janela, app.painel = w, panel
+            ok = dict(temp_cpu=56, temp_gpu=40, fan1_pct=30, fan2_pct=40, perfil="desempenho", tomada=True)
+            with patch.object(app, "activate"):
+                app.aviso_storm("Falha ao trocar")
+            assert w.banner.get_visible()
+            app.limpar_aviso_perfil()
+            assert not w.banner.get_visible()
+            w.banner.show_msg("Outro aviso", "error")
+            app.limpar_aviso_perfil()
+            assert w.banner.get_visible()
+            app.exibir_status(ok)
+            app.bloquear_perfis()
+            for grupo in (w.radios, panel.items):
+                assert not any(botao.get_sensitive() for botao in grupo.values())
+            w.grafico.hist.clear()
+            with patch.object(gui.time, "monotonic", side_effect=[10, 11, 13, 14, 15]):
+                app.receber_storm(0, ok, False)
+                app.receber_storm(0, None, True)
+                assert w.pill.get_text() == "Desempenho" and w.card_cpu.valor.get_text() == "56"
+                assert len(w.grafico.hist) == 1
+                app.receber_storm(0, None, True)
+                assert w.pill.get_text() == "WMI indisponível" and not w.radios["economia"].get_sensitive()
+                app.receber_storm(0, ok, False)
+                assert w.radios["desempenho"].get_active() and len(w.grafico.hist) == 2
+                app.receber_storm(0, None, False)
+                assert w.pill.get_text() == "WMI indisponível"
+            with patch.object(gui.threading, "Thread") as worker:
+                app.atualizar()
+                app.atualizar()
+                worker.return_value.start.assert_called_once()
+                app.geracao_perfil += 1
+                app.receber_storm(0, ok, False)
+                assert len(w.grafico.hist) == 2 and worker.call_count == 2
         else:
             assert hasattr(w, "editor") and "auto" in w.radios
         change.assert_not_called()

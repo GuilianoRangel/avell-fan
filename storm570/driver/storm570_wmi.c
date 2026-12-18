@@ -49,6 +49,7 @@ static DEFINE_MUTEX(test_lock);
 static bool restore_needed;
 
 #include "storm570_curves.h"
+#include "storm570_access.h"
 
 static int set_full_fan(struct wmi_device *wdev, bool enable)
 {
@@ -304,14 +305,11 @@ static ssize_t fan_profile_state_show(struct device *dev, struct device_attribut
 {
 	static const u16 regs[] = { 0x0751, 0x07c5, 0x07c6, 0x0741, 0x0727, 0x0751 };
 	u8 values[ARRAY_SIZE(regs)];
-	int ret = -EBUSY;
+	int ret = profile_lock_idle();
 	size_t i;
 
-	if (!mutex_trylock(&test_lock))
-		return -EBUSY;
-	mutex_lock(&snapshot_lock);
-	if (curve_phase != IDLE || restore_needed)
-		goto unlock;
+	if (ret)
+		return ret;
 	for (i = 0; i < ARRAY_SIZE(regs); i++) {
 		ret = read_byte(to_wmi_device(dev), regs[i], &values[i]);
 		if (ret)
@@ -320,8 +318,7 @@ static ssize_t fan_profile_state_show(struct device *dev, struct device_attribut
 	if (values[0] != values[ARRAY_SIZE(regs) - 1])
 		ret = -EAGAIN;
 unlock:
-	mutex_unlock(&snapshot_lock);
-	mutex_unlock(&test_lock);
+	profile_unlock();
 	if (ret)
 		return ret;
 	return sysfs_emit(buf, "mode_0751=%02x split_07c5=%02x enable_07c6=%02x profile_0741=%02x flags_0727=%02x\n",
@@ -415,9 +412,9 @@ static int storm_hwmon_read(struct device *dev, enum hwmon_sensor_types type,
 	else
 		return -EOPNOTSUPP;
 
-	if (mutex_trylock(&snapshot_lock)) {
+	if (hwmon_lock_snapshot()) {
 		ret = read_byte(wdev, sample_addr[index], &raw);
-		mutex_unlock(&snapshot_lock);
+		hwmon_unlock_snapshot();
 	} else {
 		mutex_lock(&session_lock);
 		if (live_session_wdev == wdev)
@@ -503,18 +500,6 @@ static int profile_choices(void *data, unsigned long *choices)
 	return 0;
 }
 
-static int profile_lock_idle(void)
-{
-	if (!mutex_trylock(&test_lock))
-		return -EBUSY;
-	if (curve_phase != IDLE || restore_needed) {
-		mutex_unlock(&test_lock);
-		return -EBUSY;
-	}
-	mutex_lock(&snapshot_lock);
-	return 0;
-}
-
 static int profile_get(struct device *dev, enum platform_profile_option *profile)
 {
 	struct storm_profiles *ctx = dev_get_drvdata(dev);
@@ -526,8 +511,7 @@ static int profile_get(struct device *dev, enum platform_profile_option *profile
 	ret = read_byte(ctx->wdev, 0x0751, &mode);
 	if (!ret)
 		*profile = mode_profile(mode);
-	mutex_unlock(&snapshot_lock);
-	mutex_unlock(&test_lock);
+	profile_unlock();
 	return ret;
 }
 
@@ -539,8 +523,7 @@ static int profile_set(struct device *dev, enum platform_profile_option profile)
 	if (ret)
 		return ret;
 	ret = select_native_mode(ctx->wdev, profile);
-	mutex_unlock(&snapshot_lock);
-	mutex_unlock(&test_lock);
+	profile_unlock();
 	return ret;
 }
 
@@ -624,5 +607,5 @@ static struct wmi_driver storm_driver = {
 };
 module_wmi_driver(storm_driver);
 MODULE_DESCRIPTION("Avell STORM 570 TI fan telemetry and bounded full-fan test");
-MODULE_VERSION("46");
+MODULE_VERSION("47");
 MODULE_LICENSE("GPL");

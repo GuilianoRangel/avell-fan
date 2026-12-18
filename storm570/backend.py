@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Avell STORM 570 TI. Acesso somente por hwmon, power-profiles-daemon e Avell Luz."""
+import errno
 import os
 from pathlib import Path
 import subprocess
@@ -33,16 +34,40 @@ def ler(path):
         return None
 
 
+class WmiOcupado(ValueError):
+    """O módulo ainda está usando o controlador para outra consulta."""
+
+
+def ler_wmi(path):
+    # A V46 usa trylock em hwmon e platform_profile. No Python, EAGAIN
+    # também pode chegar como BlockingIOError sem errno em read_text().
+    for espera in (0, 0.025, 0.05, 0.1, 0.15):
+        if espera:
+            time.sleep(espera)
+        try:
+            return path.read_text().strip()
+        except OSError as exc:
+            if not isinstance(exc, BlockingIOError) and exc.errno not in (errno.EBUSY, errno.EAGAIN):
+                raise
+    raise WmiOcupado(f"Controlador ocupado ao ler {path.name}.")
+
+
 def conferir_modelo():
     for campo, valor in MODELO.items():
         if ler(SYS / "class/dmi/id" / campo) != valor:
             raise ValueError(f"STORM sem validação para {campo}. Requer NB004703 com EC 1.14.")
 
 
+def versao_modulo():
+    versao = ler(SYS / "module" / DRIVER / "version")
+    if versao not in ("46", "47"):
+        raise ValueError("Requer o módulo storm570_wmi V46 ou V47. Consulte docs/STORM570.md.")
+    return versao
+
+
 def dispositivo(classe, nome):
     conferir_modelo()
-    if ler(SYS / "module" / DRIVER / "version") != "46":
-        raise ValueError("Requer o módulo storm570_wmi V46. Consulte docs/STORM570.md.")
+    versao_modulo()
     encontrados = [p for p in (SYS / "class" / classe).glob("*")
                    if ler(p / "name") == nome and (p / "device/driver").resolve().name == DRIVER]
     if len(encontrados) != 1:
@@ -56,7 +81,7 @@ def tomada():
 
 def atual():
     path = dispositivo("platform-profile", "avell-storm570")
-    nome = ler(path / "profile")
+    nome = ler_wmi(path / "profile")
     if nome is None or (nome not in NOMES and nome != "custom"):
         raise ValueError("Perfil da plataforma indisponível.")
     return NOMES.get(nome, "custom")
@@ -65,7 +90,7 @@ def atual():
 def sensores():
     hw = dispositivo("hwmon", "avell570")
     def valor(campo, maximo):
-        n = ler(hw / campo)
+        n = ler_wmi(hw / campo)
         if not n or not n.isdecimal() or int(n) > maximo:
             raise ValueError(f"Leitura indisponível em {campo}.")
         return round(int(n) * 100 / 255) if campo.startswith("pwm") else round(int(n) / 1000)
@@ -78,11 +103,38 @@ def estado():
     return dict(sensores(), perfil=atual(), tomada=tomada())
 
 
+def solicitar_perfil(ativo, nome, na_tomada):
+    alvo = PERFIS[nome][1]
+    for tentativa in range(2):
+        result = subprocess.run(["/usr/bin/powerprofilesctl", "set", alvo],
+                                capture_output=True, text=True, timeout=5)
+        if not result.returncode:
+            return
+        erro = result.stderr.strip()
+        # G_IO_ERROR_BUSY (26) na escrita do perfil. A mensagem é localizada.
+        if "/sys/firmware/acpi/platform_profile" not in erro or "Code26:" not in erro:
+            raise ValueError(erro or "O Ubuntu recusou o perfil.")
+        time.sleep(0.25)
+        observado = atual()
+        if observado == nome:
+            # A plataforma pode ter mudado apesar do erro no D-Bus.
+            consulta = subprocess.run(["/usr/bin/powerprofilesctl", "get"],
+                                      capture_output=True, text=True, timeout=5)
+            if not consulta.returncode and consulta.stdout.strip() == alvo:
+                return
+            raise ValueError("O controlador mudou de perfil, mas o Ubuntu não confirmou a troca.")
+        if observado != ativo or tomada() != na_tomada:
+            raise ValueError("O perfil ou a alimentação mudou durante a troca. Confira o painel.")
+        if tentativa:
+            raise WmiOcupado("O controlador continua ocupado. Aguarde e confira o perfil ativo.")
+
+
 def selecionar(nome):
     ativo = atual()
     if ativo not in PERFIS:
         raise ValueError("Modo personalizado ou ocupado. Retome um perfil nativo pelo botão físico.")
-    opcoes = list(PERFIS) if tomada() else ["economia", "equilibrado"]
+    na_tomada = tomada()
+    opcoes = list(PERFIS) if na_tomada else ["economia", "equilibrado"]
     if nome == "proximo":
         nome = opcoes[(opcoes.index(ativo) + 1) % len(opcoes)] if ativo in opcoes else "equilibrado"
     if nome not in PERFIS:
@@ -90,10 +142,7 @@ def selecionar(nome):
     if nome not in opcoes:
         raise ValueError("Desempenho exige a fonte AC0 conectada.")
     if ativo != nome:
-        result = subprocess.run(["/usr/bin/powerprofilesctl", "set", PERFIS[nome][1]],
-                                capture_output=True, text=True, timeout=5)
-        if result.returncode:
-            raise ValueError(result.stderr.strip() or "O Ubuntu recusou o perfil.")
+        solicitar_perfil(ativo, nome, na_tomada)
         for _ in range(10):
             if atual() == nome:
                 return nome
@@ -109,7 +158,7 @@ def main(args):
     conferir_modelo()
     if args == ["status"]:
         s = estado()
-        print("STORM 570 TI · NB004703 · EC 1.14 · storm570_wmi V46")
+        print(f"STORM 570 TI · NB004703 · EC 1.14 · storm570_wmi V{versao_modulo()}")
         print("perfil:", s["perfil"], "·", "tomada" if s["tomada"] else "bateria ou AC0 indisponível")
         print("temp: CPU {temp_cpu} °C / GPU {temp_gpu} °C".format(**s))
         print("PWM solicitado: CPU {fan1_pct}% / GPU {fan2_pct}%".format(**s))

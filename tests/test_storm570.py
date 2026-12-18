@@ -1,7 +1,9 @@
 """Testes offline em sysfs descartável. Nenhuma troca de perfil na máquina."""
+import errno
 import importlib.machinery
 import importlib.util
 from pathlib import Path
+from subprocess import CompletedProcess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -18,6 +20,8 @@ def load(name, path):
 
 core = load("core", "avell-fan")
 backend = load("backend", "storm570/backend.py")
+OCUPADO = CompletedProcess([], 1, stderr="GDBus.Error:...Code26: Error writing "
+                           "'/sys/firmware/acpi/platform_profile': Dispositivo ou recurso está ocupado (26)")
 
 
 class Storm(unittest.TestCase):
@@ -69,6 +73,47 @@ class Storm(unittest.TestCase):
             backend.estado()
         self.run.assert_not_called()
 
+    def test_versao_do_modulo_carregado(self):
+        for numero in ("46", "47"):
+            self.write("module/storm570_wmi/version", numero)
+            with patch("builtins.print") as saida:
+                backend.main(["status"])
+                saida.assert_any_call(f"STORM 570 TI · NB004703 · EC 1.14 · storm570_wmi V{numero}")
+        for numero in ("45", "48", "47-rc1"):
+            self.write("module/storm570_wmi/version", numero)
+            with self.assertRaises(ValueError):
+                backend.estado()
+        self.run.assert_not_called()
+
+    def test_ocupado_repete_apenas_o_campo_afetado(self):
+        original = Path.read_text
+        campos = []
+        def ler(path):
+            campos.append(path.name)
+            if campos.count(path.name) == 1:
+                if path.name == "temp2_input":
+                    raise BlockingIOError("Read returned None.")
+                if path.name == "profile":
+                    raise OSError(errno.EBUSY, "ocupado")
+            return original(path)
+        with patch.object(Path, "read_text", ler), patch.object(backend.time, "sleep") as espera:
+            self.assertEqual(backend.estado()["perfil"], "equilibrado")
+        self.assertEqual(espera.call_count, 2)
+        self.assertEqual([campos.count(c) for c in ("temp1_input", "temp2_input", "pwm1", "pwm2", "profile")],
+                         [1, 2, 1, 1, 2])
+        self.run.assert_not_called()
+
+    def test_falha_persistente_ou_definitiva(self):
+        with patch.object(backend.time, "sleep"), patch.object(Path, "read_text", side_effect=BlockingIOError) as ler:
+            with self.assertRaises(backend.WmiOcupado):
+                backend.ler_wmi(self.profile)
+            self.assertEqual(ler.call_count, 5)
+        with patch.object(Path, "read_text", side_effect=PermissionError) as ler:
+            with self.assertRaises(PermissionError):
+                backend.ler_wmi(self.profile)
+            ler.assert_called_once()
+        self.run.assert_not_called()
+
     def test_modelo_e_driver(self):
         for path in ("class/dmi/id/product_sku", "class/dmi/id/ec_firmware_release",
                      "module/storm570_wmi/version", "class/platform-profile/profile1/name"):
@@ -112,6 +157,73 @@ class Storm(unittest.TestCase):
     def test_confirmacao_obrigatoria(self):
         with patch.object(backend.time, "sleep"), self.assertRaisesRegex(ValueError, "não confirmou"):
             backend.selecionar("desempenho")
+
+    def test_escrita_ocupada_transitoria(self):
+        def solicitar(args, **kwargs):
+            if self.run.call_count == 1:
+                return OCUPADO
+            self.profile.write_text("performance")
+            return CompletedProcess(args, 0)
+        self.run.side_effect = solicitar
+        with patch.object(backend.time, "sleep"):
+            self.assertEqual(backend.selecionar("desempenho"), "desempenho")
+        self.assertEqual(self.run.call_count, 2)
+        self.assertEqual(self.run.call_args_list[0], self.run.call_args_list[1])
+
+    def test_ocupado_com_troca_ja_efetivada(self):
+        def solicitar(args, **kwargs):
+            if args[1] == "set":
+                self.profile.write_text("performance")
+                return OCUPADO
+            return CompletedProcess(args, 0, stdout="performance\n")
+        self.run.side_effect = solicitar
+        with patch.object(backend.time, "sleep"):
+            self.assertEqual(backend.selecionar("desempenho"), "desempenho")
+        self.assertEqual([c.args[0][1] for c in self.run.call_args_list], ["set", "get"])
+
+    def test_ocupado_com_divergencia_do_ubuntu_nao_repete_escrita(self):
+        def solicitar(args, **kwargs):
+            if args[1] == "set":
+                self.profile.write_text("performance")
+                return OCUPADO
+            return CompletedProcess(args, 0, stdout="balanced\n")
+        self.run.side_effect = solicitar
+        with patch.object(backend.time, "sleep"), self.assertRaisesRegex(ValueError, "Ubuntu não confirmou"):
+            backend.selecionar("desempenho")
+        self.assertEqual([c.args[0][1] for c in self.run.call_args_list], ["set", "get"])
+
+    def test_nao_repete_erros_de_outros_atributos_ou_codigos(self):
+        for erro in (OCUPADO.stderr.replace("platform_profile", "outro"),
+                     OCUPADO.stderr.replace("Code26:", "Code14:")):
+            with self.subTest(erro=erro):
+                self.run.reset_mock()
+                self.run.return_value = CompletedProcess([], 1, stderr=erro)
+                with self.assertRaises(ValueError):
+                    backend.selecionar("desempenho")
+                self.run.assert_called_once()
+
+    def test_ocupado_nao_insiste_se_mudar_o_perfil_ou_fonte(self):
+        for caminho, valor in [(self.profile, "low-power"), (self.profile, "custom"),
+                               (self.root / "class/power_supply/AC0/online", "0")]:
+            original = caminho.read_text()
+            self.run.reset_mock()
+            self.run.return_value = OCUPADO
+            with patch.object(backend.time, "sleep", side_effect=lambda _: caminho.write_text(valor)):
+                with self.assertRaisesRegex(ValueError, "alimentação mudou"):
+                    backend.selecionar("desempenho")
+            self.run.assert_called_once()
+            caminho.write_text(original)
+
+    def test_ocupado_persistente_e_recusa(self):
+        self.run.return_value = OCUPADO
+        with patch.object(backend.time, "sleep"), self.assertRaises(backend.WmiOcupado):
+            backend.selecionar("desempenho")
+        self.assertEqual(self.run.call_count, 2)
+        self.run.reset_mock()
+        self.run.return_value = CompletedProcess([], 1, stderr="Sem autorização")
+        with self.assertRaisesRegex(ValueError, "Sem autorização"):
+            backend.selecionar("desempenho")
+        self.run.assert_called_once()
 
     def test_luz(self):
         with patch.object(backend.os, "execv", side_effect=SystemExit) as start:
