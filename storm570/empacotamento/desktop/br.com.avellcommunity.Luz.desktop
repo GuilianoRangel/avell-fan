@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Avell Luz
+Comment=Controlar o teclado, a barra e os perfis de iluminação do STORM 570 TI
+Exec=/usr/bin/avell-luz-gui
+Icon=preferences-desktop-keyboard
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=Avell;RGB;teclado;iluminação;

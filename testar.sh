@@ -3,6 +3,13 @@
 # e roda uma leitura somente-leitura do EC.
 # Uso: sudo ./testar.sh        Para descarregar: sudo ./testar.sh --remover
 set -e
+if [ "$(cat /sys/class/dmi/id/board_name 2>/dev/null)" = "STORM 570 TI" ] ||
+   { [ "$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null)" = Avell ] &&
+     [ "$(cat /sys/class/dmi/id/product_name 2>/dev/null)" = "570 TI" ]; }; then
+    if [ "$#" = 0 ]; then exec "$(dirname "$(readlink -f "$0")")/avell-fan" status; fi
+    echo 'STORM 570 TI exige a variante WMI. Consulte docs/STORM570.md.' >&2
+    exit 1
+fi
 cd "$(dirname "$(readlink -f "$0")")"
 if [ "$1" = "--remover" ]; then
   rmmod tuxedo_io uniwill_wmi tuxedo_keyboard tuxedo_compatibility_check 2>/dev/null || true

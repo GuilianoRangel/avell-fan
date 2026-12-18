@@ -1,0 +1,16 @@
+[Unit]
+Description=Retomar iluminação Avell (%i)
+DefaultDependencies=no
+After=systemd-suspend.service
+Before=suspend.target
+StartLimitIntervalSec=20
+StartLimitBurst=4
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/storm570/stormctl.py %i retomar
+Restart=on-failure
+RestartSec=1s
+
+[Install]
+WantedBy=suspend.target

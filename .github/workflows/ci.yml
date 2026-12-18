@@ -36,7 +36,7 @@ jobs:
       - name: Temas válidos
         run: |
           for t in temas/rotalabs-*.json; do python3 -m json.tool "$t" >/dev/null; done
-          sudo apt-get update -qq && sudo apt-get install -y -qq python3-gi gir1.2-gtk-3.0 xvfb >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq python3-gi python3-gi-cairo gir1.2-gtk-3.0 xvfb >/dev/null
           xvfb-run -a python3 - <<'PY'
           import importlib.machinery, importlib.util, sys
           sys.argv = ["avell-fan-gui", "--tema", "rotalabs-claro"]
@@ -45,6 +45,13 @@ jobs:
           assert g.TEMA["esquema"] == "claro", g.TEMA
           print("ok")
           PY
+
+      - name: STORM 570 TI e regressão da interface C62
+        run: |
+          make -C storm570 verificar
+          xvfb-run -a python3 tests/gui_storm570.py
+          ./packaging/build-storm570.sh
+          (cd dist/storm570 && sha256sum -c SHA256SUMS)
 
   drivers:
     strategy:

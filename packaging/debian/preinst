@@ -1,6 +1,12 @@
 #!/bin/sh
 # Remove uma instalação manual anterior (instalar.sh em /usr/local), que teria prioridade no PATH e no systemd.
 set -e
+if [ "$(cat /sys/class/dmi/id/board_name 2>/dev/null)" = "STORM 570 TI" ] ||
+   { [ "$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null)" = Avell ] &&
+     [ "$(cat /sys/class/dmi/id/product_name 2>/dev/null)" = "570 TI" ]; }; then
+    echo 'STORM 570 TI exige a variante WMI. Consulte docs/STORM570.md.' >&2
+    exit 1
+fi
 if [ "$1" = install ] || [ "$1" = upgrade ]; then
   if [ -e /usr/local/bin/avell-fan ] || [ -e /etc/systemd/system/avell-fan.service ]; then
     echo "avell-fan: removendo a instalação manual anterior (instalar.sh)"

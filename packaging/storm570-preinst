@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+case "$1" in install|upgrade) ;; *) exit 0 ;; esac
+dmi=/sys/class/dmi/id
+if [ "$(cat "$dmi/sys_vendor")" != Avell ] || [ "$(cat "$dmi/product_name")" != '570 TI' ] ||
+   [ "$(cat "$dmi/board_name")" != 'STORM 570 TI' ] || [ "$(cat "$dmi/product_sku")" != NB004703 ] ||
+   [ "$(cat "$dmi/ec_firmware_release")" != 1.14 ]; then
+    echo 'Esta variante requer Avell STORM 570 TI NB004703 com EC 1.14.' >&2
+    exit 1
+fi
+if [ -e /usr/local/bin/avell-fan ] ||
+   { [ -e /etc/systemd/system/avell-fan.service ] &&
+     [ "$(readlink -f /etc/systemd/system/avell-fan.service)" != /dev/null ]; }; then
+    echo 'Confira a instalação manual do Avell Fan antes de prosseguir.' >&2
+    exit 1
+fi

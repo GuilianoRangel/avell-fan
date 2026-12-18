@@ -81,11 +81,16 @@ def _load_core():
 
 
 core, CORE_BIN = _load_core()
+STORM = core.detectar_storm()
 ICON = _asset("avell-fan.svg") or "sensors-fan-symbolic"
 VERSION = getattr(core, "VERSION", "1.0")
 
 PERFIS_UI = [("auto", "Automático", "BIOS decide"), ("silencioso", "Silencioso", "Mínimo de ruído"),
              ("equilibrado", "Equilibrado", "Dia a dia"), ("maximo", "Máximo", "100% sempre")]
+if STORM:
+    PERFIS_UI = [("economia", "Economia", "Office · LED verde"),
+                 ("equilibrado", "Balanceado", "Game · LED azul"),
+                 ("desempenho", "Desempenho", "Turbo · LED roxo")]
 NOME = {p[0]: p[1] for p in PERFIS_UI}
 EDITAVEIS = ["silencioso", "equilibrado"]
 CORES_TECLADO = [("#ffffff", "Branco"), ("#ff6a00", "Laranja"), ("#ff0000", "Vermelho"), ("#ff0080", "Rosa"),
@@ -308,6 +313,8 @@ def dot(cor):
 
 
 def modelo_notebook():
+    if STORM:
+        return "STORM 570 TI · WMI"
     try:
         with open("/sys/class/dmi/id/product_name") as f:
             nome = f.read().strip()
@@ -317,6 +324,11 @@ def modelo_notebook():
 
 
 def read_status():
+    if STORM:
+        try:
+            return STORM.estado()
+        except (OSError, ValueError):
+            return None
     try:
         with open(core.STATUS_FILE) as f:
             s = json.load(f)
@@ -376,6 +388,27 @@ def pedir_teclado(pedido):
 
 
 def set_perfil(nome):
+    if STORM:
+        # O D-Bus pode demorar ou pedir autenticação. Mantenha o GTK responsivo.
+        app = Gio.Application.get_default()
+        if getattr(app, "trocando", False):
+            return
+        def fim(proc, resultado):
+            app.trocando = False
+            try:
+                _, _, erro = proc.communicate_utf8_finish(resultado)
+                if not proc.get_successful():
+                    app.aviso_storm(erro.strip() or "A plataforma recusou a troca.")
+            except GLib.Error as exc:
+                app.aviso_storm(exc.message)
+            app.atualizar()
+        try:
+            proc = Gio.Subprocess.new([CORE_BIN, "perfil", nome], Gio.SubprocessFlags.STDERR_PIPE)
+            app.trocando = True
+            proc.communicate_utf8_async(None, None, fim)
+        except GLib.Error as exc:
+            app.aviso_storm(exc.message)
+        return
     try:
         core.write_perfil(nome)
         return None
@@ -454,8 +487,9 @@ class Grafico(Gtk.DrawingArea):
             cr.set_source_rgba(*rgb(T["line"])); cr.move_to(x0, y(v) + .5); cr.line_to(w, y(v) + .5); cr.stroke()
         for v, dx in ((100, 0), (50, 6), (0, 12)):
             cr.set_source_rgba(*rgb(T["ink3"])); cr.move_to(dx, y(v) + 4); cr.show_text(str(v))
-        cr.set_source_rgba(*rgb(T["danger"], .7)); cr.set_line_width(1.5); cr.set_dash([5, 4])
-        cr.move_to(x0, y(self.failsafe)); cr.line_to(w, y(self.failsafe)); cr.stroke(); cr.set_dash([])
+        if self.failsafe is not None:
+            cr.set_source_rgba(*rgb(T["danger"], .7)); cr.set_line_width(1.5); cr.set_dash([5, 4])
+            cr.move_to(x0, y(self.failsafe)); cr.line_to(w, y(self.failsafe)); cr.stroke(); cr.set_dash([])
         n = len(self.hist)
         if n < 2:
             cr.set_source_rgba(*rgb(T["ink3"])); cairo_font(cr, 12, FONTE["texto"])
@@ -683,7 +717,10 @@ class Janela(Gtk.ApplicationWindow):
         abas.set_valign(Gtk.Align.CENTER)
         self.secoes = {}
         g = None
-        for nome, titulo in (("ventoinhas", "Ventoinhas"), ("energia", "Energia"), ("teclado", "Teclado")):
+        secoes = (("ventoinhas", "Ventoinhas"), ("energia", "Energia"), ("teclado", "Teclado"))
+        if STORM:
+            secoes = (("ventoinhas", "Monitor"), ("teclado", "Iluminação"))
+        for nome, titulo in secoes:
             tb = Gtk.RadioButton.new_with_label_from_widget(g, titulo)
             tb.set_mode(False)
             tb.connect("toggled", lambda b, n=nome: b.get_active() and self.stack.set_visible_child_name(n))
@@ -718,10 +755,13 @@ class Janela(Gtk.ApplicationWindow):
 
         # perfis
         sec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        sec.pack_start(label("PERFIL", "overline"), False, False, 0)
+        sec.pack_start(label("PERFIL DE ENERGIA" if STORM else "PERFIL", "overline"), False, False, 0)
         seg = cls(Gtk.Box(spacing=4, homogeneous=True), "segmented")
         self.radios = {}
         grupo = None
+        if STORM:
+            # Permite exibir o estado custom sem marcar o primeiro perfil.
+            self.sem_perfil = grupo = Gtk.RadioButton()
         for nome, titulo, desc in PERFIS_UI:
             rb = Gtk.RadioButton.new_from_widget(grupo)
             rb.set_mode(False)
@@ -740,8 +780,8 @@ class Janela(Gtk.ApplicationWindow):
         grid = Gtk.Grid(column_spacing=12, column_homogeneous=True)
         self.card_cpu = Card("CPU", C_CPU, "cpu")
         self.card_gpu = Card("GPU", C_GPU, "gpu")
-        self.card_fan1 = Card("FAN 1", C_FAN, "fan")
-        self.card_fan2 = Card("FAN 2", C_FAN, "fan")
+        self.card_fan1 = Card("PWM CPU" if STORM else "FAN 1", C_FAN, "fan")
+        self.card_fan2 = Card("PWM GPU" if STORM else "FAN 2", C_FAN, "fan")
         for i, c in enumerate((self.card_cpu, self.card_gpu, self.card_fan1, self.card_fan2)):
             grid.attach(c, i, 0, 1, 1)
         root.pack_start(grid, False, False, 0)
@@ -751,15 +791,51 @@ class Janela(Gtk.ApplicationWindow):
         top = Gtk.Box(spacing=16)
         top.pack_start(label("Últimos 5 minutos", "h3"), False, False, 0)
         top.pack_start(Gtk.Box(), True, True, 0)
-        for txt, cor in (("CPU", C_CPU), ("GPU", C_GPU), ("Fan %", C_FAN)):
+        for txt, cor in (("CPU", C_CPU), ("GPU", C_GPU), ("PWM máx. %" if STORM else "Fan %", C_FAN)):
             top.pack_start(label(f'<span foreground="{cor}">━</span>  {txt}', "legend", markup=True), False, False, 0)
-        top.pack_start(label(f'<span foreground="{T["danger"]}">┅</span>  Failsafe', "legend", markup=True), False, False, 0)
+        if not STORM:
+            top.pack_start(label(f'<span foreground="{T["danger"]}">┅</span>  Failsafe', "legend", markup=True), False, False, 0)
         hist.pack_start(top, False, False, 0)
         self.grafico = Grafico()
         hist.pack_start(self.grafico, True, True, 0)
         root.pack_start(hist, False, False, 0)
 
-        # curva
+        if STORM:
+            self.grafico.failsafe = None
+            self.criar_storm(fans, pag_teclado)
+        else:
+            self.criar_editor(root, pag_energia, pag_teclado)
+        self.rodape(outer)
+        self.show_all()
+
+    def criar_storm(self, fans, luz):
+        self.info_storm = label("", "muted")
+        self.info_storm.set_line_wrap(True)
+        fans.pack_start(self.info_storm, False, False, 0)
+        fans.pack_start(label("O firmware controla as ventoinhas. O PWM indica o comando enviado em porcentagem.", "muted"), False, False, 0)
+        caixa = cls(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12), "card")
+        caixa.pack_start(label("Teclado RGB e barra de luz", "h3"), False, False, 0)
+        caixa.pack_start(label("Ajuste as teclas, os efeitos da barra e a iluminação de partida no Avell Luz.", "muted"), False, False, 0)
+        def abrir(_):
+            try:
+                Gio.Subprocess.new(["/usr/bin/avell-luz-gui"], Gio.SubprocessFlags.NONE)
+            except GLib.Error as exc:
+                self.banner.show_msg(exc.message, "error")
+        botao = cls(Gtk.Button(label="Abrir Avell Luz"), "primary")
+        botao.set_halign(Gtk.Align.START)
+        botao.connect("clicked", abrir)
+        try:
+            STORM.conferir_modelo()
+        except ValueError as exc:
+            botao.set_sensitive(False)
+            caixa.pack_start(label(str(exc), "muted"), False, False, 0)
+        if not os.access("/usr/bin/avell-luz-gui", os.X_OK):
+            botao.set_sensitive(False)
+            caixa.pack_start(label("Instale o pacote avell-luz para habilitar o controle.", "muted"), False, False, 0)
+        caixa.pack_start(botao, False, False, 0)
+        luz.pack_start(caixa, False, False, 0)
+
+    def criar_editor(self, root, pag_energia, pag_teclado):
         cur = cls(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12), "card")
         top = Gtk.Box(spacing=12)
         top.pack_start(label("Curva", "h3"), False, False, 0)
@@ -795,6 +871,12 @@ class Janela(Gtk.ApplicationWindow):
         pag_teclado.pack_start(self.criar_teclado(), False, False, 0)
         pag_teclado.pack_start(self.criar_botao(), False, False, 0)
 
+        self.carregar_curvas()
+        self.carregar_energia()
+        self.tabs["equilibrado"].set_active(True)
+        self.on_tab(self.tabs["equilibrado"], "equilibrado")
+
+    def rodape(self, outer):
         # rodapé
         foot = cls(Gtk.Box(spacing=8), "footer")
         foot.pack_start(Gtk.Image.new_from_pixbuf(svg_pixbuf(rl_mark(), 16)), False, False, 0)
@@ -803,12 +885,6 @@ class Janela(Gtk.ApplicationWindow):
         foot.pack_start(Gtk.Box(), True, True, 0)
         foot.pack_start(label(f"v{VERSION} · open source · GPL-3.0", "mono"), False, False, 0)
         outer.pack_start(foot, False, False, 0)
-
-        self.carregar_curvas()
-        self.carregar_energia()
-        self.tabs["equilibrado"].set_active(True)
-        self.on_tab(self.tabs["equilibrado"], "equilibrado")
-        self.show_all()
 
     # ---------------------------------------------------------------- curvas
     def carregar_curvas(self):
@@ -1215,9 +1291,29 @@ class Janela(Gtk.ApplicationWindow):
             self.app.atualizar()
 
     def atualizar(self, s):
-        self.mostrar_energia()
-        self.mostrar_teclado()
+        if STORM:
+            perfil = s["perfil"] if s else None
+            self._sync = True
+            self.radios.get(perfil, self.sem_perfil).set_active(True)
+            self._sync = False
+            for nome, botao in self.radios.items():
+                botao.set_sensitive(perfil in NOME and (nome != "desempenho" or s["tomada"])
+                                    and not getattr(self.app, "trocando", False))
+            if not s:
+                self.info_storm.set_text("Leitura indisponível. Confira o modelo, o módulo V46 e os perfis nativos.")
+            elif perfil == "custom":
+                self.info_storm.set_text("Modo personalizado ou ocupado. Use o botão físico para retomar um perfil nativo.")
+            else:
+                self.info_storm.set_text("Na tomada" if s["tomada"] else "Desempenho exige a fonte AC0 conectada.")
+        else:
+            self.mostrar_energia()
+            self.mostrar_teclado()
         if s is None:
+            if STORM:
+                self.pill.set_text("WMI indisponível")
+                for card in (self.card_cpu, self.card_gpu, self.card_fan1, self.card_fan2):
+                    card.set(None, "", 0)
+                return
             self.pill.set_markup(f'<span foreground="{T["warning"]}">●</span>  Serviço parado')
             if self.banner.kind != "parado" or not self.banner.get_visible():
                 self.banner.show_msg("O serviço avell-fan não está rodando. Os fans estão no automático da BIOS.",
@@ -1228,12 +1324,17 @@ class Janela(Gtk.ApplicationWindow):
         if self.banner.kind == "parado" and self.banner.get_visible():
             self.banner.hide()
             self.banner.kind = None
-        alvo = "BIOS" if s["alvo_pct"] is None else f"alvo {s['alvo_pct']}%"
-        self.pill.set_markup(f'<span foreground="{T["success"]}">●</span>  Serviço ativo · {alvo}')
+        if not STORM:
+            alvo = "BIOS" if s["alvo_pct"] is None else f"alvo {s['alvo_pct']}%"
+            self.pill.set_markup(f'<span foreground="{T["success"]}">●</span>  Serviço ativo · {alvo}')
         self.card_cpu.set(s["temp_cpu"], "°C", s["temp_cpu"] / 100)
         self.card_gpu.set(s["temp_gpu"], "°C", s["temp_gpu"] / 100)
         self.card_fan1.set(s["fan1_pct"], "%", s["fan1_pct"] / 100)
         self.card_fan2.set(s["fan2_pct"], "%", s["fan2_pct"] / 100)
+        if STORM:
+            self.pill.set_text(NOME.get(s["perfil"], "Personalizado"))
+            self.grafico.queue_draw()
+            return
         self.editor.temp_atual = max(s["temp_cpu"], s["temp_gpu"])
         self.editor.queue_draw()
         self.grafico.queue_draw()
@@ -1249,7 +1350,8 @@ class Janela(Gtk.ApplicationWindow):
             aviso = os.path.expanduser("~/.config/avell-fan/bandeja-avisado")
             if not os.path.exists(aviso):
                 n = Gio.Notification.new("Avell Fan continua na bandeja")
-                n.set_body("O controle dos fans segue ativo. Clique no ícone da bandeja para abrir de novo.")
+                n.set_body(("O monitor segue ativo. " if STORM else "O controle dos fans segue ativo. ")
+                           + "Clique no ícone da bandeja para abrir de novo.")
                 self.app.send_notification("bandeja", n)
                 try:
                     os.makedirs(os.path.dirname(aviso), exist_ok=True)
@@ -1304,6 +1406,8 @@ class PainelBandeja(Gtk.Window):
         box.pack_start(ov, False, False, 0)
         self.items = {}
         grupo = None
+        if STORM:
+            self.sem_perfil = grupo = Gtk.RadioButton()
         for nome, titulo, _ in PERFIS_UI:
             rb = Gtk.RadioButton.new_with_label_from_widget(grupo, titulo if nome != "auto" else "Automático (BIOS)")
             rb.set_mode(False)
@@ -1333,6 +1437,13 @@ class PainelBandeja(Gtk.Window):
             self.app.atualizar()
 
     def atualizar(self, s):
+        if STORM:
+            perfil = s["perfil"] if s else None
+            self._sync = True
+            self.items.get(perfil, self.sem_perfil).set_active(True)
+            self._sync = False
+            for nome, item in self.items.items():
+                item.set_sensitive(perfil in NOME and (nome != "desempenho" or s["tomada"]))
         if s is None:
             self.estado.set_markup(f'<span foreground="{T["warning"]}">●</span> parado')
             for v, _ in self.vals.values():
@@ -1376,6 +1487,7 @@ class App(Gtk.Application):
         self.painel = None
         self.status_icon = None
         self.indicator = None
+        self.itens_perfil = {}
         self.bandeja_inicial = "--bandeja" in sys.argv
         self._aviso_versao = False
         self.hist_pendente = collections.deque(maxlen=HIST_S)
@@ -1408,6 +1520,11 @@ class App(Gtk.Application):
         self.janela.present()
         self.atualizar()
 
+    def aviso_storm(self, mensagem):
+        self.activate()
+        if self.janela:
+            self.janela.banner.show_msg(mensagem, "error")
+
     def criar_bandeja(self):
         if XApp is not None:
             self.painel = PainelBandeja(self)
@@ -1427,6 +1544,7 @@ class App(Gtk.Application):
                 mi = Gtk.MenuItem(label=titulo)
                 mi.connect("activate", lambda _m, n=nome: (set_perfil(n), self.atualizar()))
                 menu.append(mi)
+                self.itens_perfil[nome] = mi
             menu.append(Gtk.SeparatorMenuItem())
             abrir = Gtk.MenuItem(label="Abrir janela")
             abrir.connect("activate", lambda *_: self.activate())
@@ -1472,6 +1590,9 @@ class App(Gtk.Application):
         if self._ticks % 5 == 0:
             self.versao_nova()
         s = read_status()
+        if STORM:
+            for nome, item in self.itens_perfil.items():
+                item.set_sensitive(bool(s and s["perfil"] in NOME and (nome != "desempenho" or s["tomada"])))
         if s is not None:
             amostra = (s["temp_cpu"], s["temp_gpu"], max(s["fan1_pct"], s["fan2_pct"]))
             (self.janela.grafico.hist if self.janela else self.hist_pendente).append(amostra)

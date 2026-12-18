@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <action id="br.com.avellcommunity.luz.sessao">
+    <description>Ajustar a iluminação da sessão no STORM 570 TI</description>
+    <message>É necessário estar na sessão local ativa para controlar a iluminação.</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>yes</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/avell-luz-controle</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">sessao</annotate>
+  </action>
+  <action id="br.com.avellcommunity.luz.partida">
+    <description>Gravar o perfil de inicialização do STORM 570 TI</description>
+    <message>Autentique-se para gravar a iluminação de partida no controlador.</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/avell-luz-controle</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">partida</annotate>
+  </action>
+</policyconfig>

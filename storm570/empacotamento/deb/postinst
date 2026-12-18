@@ -1,0 +1,24 @@
+#!/bin/sh
+set -eu
+[ "$1" = configure ] || exit 0
+
+root=${DPKG_ROOT:-}
+unit=storm570-retomar@.service
+local_unit="$root/etc/systemd/system/$unit"
+dropin="$local_unit.d/50-avell-luz.conf"
+compat=/usr/share/avell-luz/retomada-local.conf
+
+# O instalador anterior guardava a unidade em /etc. Conservar o arquivo,
+# as escolhas de enable/disable e a possibilidade de voltar à cópia local.
+if [ -f "$local_unit" ] && cmp -s "$local_unit" "$root/usr/share/avell-luz/retomada-local.service"; then
+    if [ ! -e "$dropin" ] && [ ! -L "$dropin" ]; then
+        install -d "$local_unit.d"
+        ln -s "$compat" "$dropin"
+    fi
+elif [ -z "${2:-}" ] && [ ! -e "$local_unit" ] && [ ! -L "$local_unit" ]; then
+    systemctl --root="${root:-/}" enable storm570-retomar@teclado.service storm570-retomar@barra.service
+fi
+
+if [ -z "$root" ] && [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+fi

@@ -2,6 +2,12 @@
 # Instala drivers (DKMS), serviço, interface gráfica e ícone da bandeja.
 # Uso: sudo ./instalar.sh
 set -euo pipefail
+if [ "$(cat /sys/class/dmi/id/board_name 2>/dev/null)" = "STORM 570 TI" ] ||
+   { [ "$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null)" = Avell ] &&
+     [ "$(cat /sys/class/dmi/id/product_name 2>/dev/null)" = "570 TI" ]; }; then
+    echo 'STORM 570 TI exige a variante WMI. Consulte docs/STORM570.md.' >&2
+    exit 1
+fi
 [ "$(id -u)" = 0 ] || { echo "Rode com sudo: sudo ./instalar.sh"; exit 1; }
 cd "$(dirname "$(readlink -f "$0")")"
 if dpkg -s avell-fan >/dev/null 2>&1; then

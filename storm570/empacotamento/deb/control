@@ -1,0 +1,11 @@
+Package: avell-luz
+Version: 0.2.0-1+storm1
+Architecture: amd64
+Maintainer: GuilianoRangel <12092747+GuilianoRangel@users.noreply.github.com>
+Section: utils
+Priority: optional
+Depends: python3 (>= 3.10), systemd, python3-gi, gir1.2-gtk-4.0 (>= 4.10), pkexec, polkitd
+Description: Iluminação do teclado e da barra do Avell STORM 570 TI
+ Interface GTK e CLI para controlar RGB por tecla, efeitos da barra, perfis de sessão e
+ iluminação Welcome. Inclui as unidades de retomada após suspensão e um
+ perfil de exemplo com WASD e setas vermelhas e Raindrop azul.

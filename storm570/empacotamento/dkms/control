@@ -1,0 +1,13 @@
+Package: avell-storm570-dkms
+Version: @VERSAO@-1+storm1
+Architecture: amd64
+Maintainer: GuilianoRangel <12092747+GuilianoRangel@users.noreply.github.com>
+Section: kernel
+Priority: optional
+Depends: dkms (>= 3.0), kmod, systemd, linux-headers-generic | linux-headers
+Recommends: power-profiles-daemon
+Description: Perfis de desempenho do Avell STORM 570 TI para Ubuntu
+ Integra o botão de velocímetro e os modos Office, Game e Turbo ao
+ painel de energia por platform_profile no modelo NB004703 com EC 1.14.
+ O DKMS compila storm570_wmi para os kernels instalados com cabeçalhos.
+ O systemd carrega o módulo com os perfis ativos na inicialização.

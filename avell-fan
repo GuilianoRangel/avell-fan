@@ -18,6 +18,7 @@ Comandos:
 import array
 import fcntl
 import glob
+import importlib.util
 import json
 import os
 import select
@@ -659,8 +660,32 @@ def cmd_status():
         print("temp:", ec.temps(), " fans %:", ec.speeds_pct(), " (daemon parado)")
 
 
+def detectar_storm():
+    """Bloqueia o caminho tuxedo_io mesmo se a revisão do STORM for desconhecida."""
+    dmi = "/sys/class/dmi/id/"
+    if not (_ler(dmi + "board_name") == "STORM 570 TI" or
+            (_ler(dmi + "sys_vendor") == "Avell" and _ler(dmi + "product_name") == "570 TI")):
+        return None
+    base = os.path.dirname(os.path.realpath(__file__))
+    arquivo = os.path.join(base, "storm570", "backend.py")
+    if not os.path.isfile(arquivo):
+        arquivo = "/usr/share/avell-fan/storm570/backend.py"
+    if not os.path.isfile(arquivo):
+        sys.exit("Este modelo exige a variante STORM. Consulte docs/STORM570.md.")
+    spec = importlib.util.spec_from_file_location("avell_storm570", arquivo)
+    modulo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(modulo)
+    return modulo
+
+
 def main():
     args = sys.argv[1:]
+    storm = detectar_storm()
+    if storm and args != ["versao"]:
+        try:
+            return storm.main(args)
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            sys.exit(str(exc))
     if not args or args[0] in ("-h", "--help", "ajuda"):
         print(__doc__)
         return

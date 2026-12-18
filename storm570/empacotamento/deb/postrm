@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+case "$1" in remove|purge) ;; *) exit 0 ;; esac
+
+root=${DPKG_ROOT:-}
+unit=storm570-retomar@.service
+etc="$root/etc/systemd/system"
+dropin="$etc/$unit.d/50-avell-luz.conf"
+if [ "$(readlink "$dropin" || :)" = /usr/share/avell-luz/retomada-local.conf ]; then
+    rm -f "$dropin"
+    rmdir --ignore-fail-on-non-empty "$etc/$unit.d"
+fi
+for dispositivo in teclado barra; do
+    link="$etc/suspend.target.wants/storm570-retomar@$dispositivo.service"
+    case "$(readlink "$link" || :)" in
+        /usr/lib/systemd/system/"$unit"|/lib/systemd/system/"$unit") rm -f "$link" ;;
+    esac
+done
+if [ -z "$root" ] && [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+fi

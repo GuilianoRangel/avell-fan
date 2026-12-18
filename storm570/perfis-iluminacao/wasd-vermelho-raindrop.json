@@ -1,0 +1,20 @@
+{
+  "versao": 1,
+  "dispositivos": {
+    "teclado": {
+      "background": "000000",
+      "brightness": 20,
+      "keys": {
+        "w": "ff0000", "a": "ff0000", "s": "ff0000", "d": "ff0000",
+        "cima": "ff0000", "baixo": "ff0000", "esquerda": "ff0000", "direita": "ff0000"
+      }
+    },
+    "barra": {
+      "efeito": "raindrop",
+      "paleta": ["0000ff"],
+      "brilho": 75,
+      "velocidade": 3,
+      "direcao": 0
+    }
+  }
+}

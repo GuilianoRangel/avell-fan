@@ -12,3 +12,7 @@ Module.symvers
 modules.order
 .tmp_versions/
 dist/
+
+# STORM: local output and captures
+/storm570/artefatos/
+/storm570/logs/

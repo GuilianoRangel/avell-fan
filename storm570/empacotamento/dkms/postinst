@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+    configure|abort-upgrade|abort-deconfigure|abort-remove)
+        /usr/lib/dkms/common.postinst avell-storm570 @VERSAO@ /usr/share/avell-storm570-dkms "" "${2:-}"
+        kernel=$(uname -r)
+        if ! dkms status -m avell-storm570 -v @VERSAO@ -k "$kernel" | grep -q ': installed'; then
+            echo "Avell: confira os cabeçalhos linux-headers-$kernel e o estado do DKMS para este kernel." >&2
+        fi
+        ;;
+esac

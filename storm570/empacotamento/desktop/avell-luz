@@ -1,0 +1,9 @@
+#!/usr/bin/python3 -IB
+import sys
+sys.path.insert(0, "/usr/lib/avell-luz")
+from stormctl import main
+
+try:
+    main(iluminacao=True)
+except (OSError, ValueError) as exc:
+    sys.exit(str(exc))

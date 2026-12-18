@@ -9,6 +9,8 @@ Controle das ventoinhas (fans/coolers), da bateria e do teclado RGB de notebooks
 ![Janela do Avell Fan: perfis, temperaturas, gráfico e editor de curva](docs/janela.png)
 <sub>Captura com dados de exemplo.</sub>
 
+> **STORM 570 TI NB004703, EC 1.14** — siga o [guia do STORM](docs/STORM570.md) para instalar a variante WMI. O pacote genérico acima e os procedimentos do C62 abaixo usam outro controlador.
+
 ## Por que existe
 
 O botão de ventoinha dos notebooks Avell não faz nada no Linux. No Windows, ele só avisa o *Control Center* da fabricante (Uniwill), e esse programa não existe para Linux. Sem ele, o notebook fica preso na curva automática da BIOS.
@@ -36,6 +38,7 @@ O Avell Fan troca o Control Center por um serviço com interface própria:
 | Modelo | Status |
 |---|---|
 | Avell C62 LIV (i7‑10750H, RTX 2060) | ✅ testado: fans, perfis, limite de carga, botão de modo e luz do botão |
+| [Avell STORM 570 TI NB004703](docs/STORM570.md) | Experimental · sensores e PWM, perfis nativos, botão físico, teclado RGB por tecla e barra. Curvas apenas em sessões temporárias. |
 | Outros Avell com BIOS Uniwill | ❓ provável, não testado |
 | Outros notebooks com chassi Uniwill/Tongfang | ❓ provável, não testado |
 
@@ -47,7 +50,7 @@ sudo dmesg | grep -i "UNIWILL"
 
 Se aparecer `UNIWILL Tech BIOS`, o seu notebook é Uniwill. Rode então o diagnóstico abaixo, que não instala nada. Funcionou (ou não) em outro modelo? Abra uma [issue](https://github.com/rotalabsco/avell-fan/issues) com o modelo e a saída do `testar.sh`.
 
-## Instalação
+## Instalação do modelo com tuxedo_io
 
 Requisitos: Ubuntu 22.04+ / Linux Mint 21+ (ou derivados), kernel 6.x ou 7.x e **Secure Boot desligado**. Com Secure Boot ligado, os módulos precisam ser assinados com MOK.
 
@@ -139,6 +142,8 @@ O acesso ao hardware usa os módulos `tuxedo_io`, `uniwill_wmi` e `tuxedo_keyboa
 - [x] Tema claro e temas personalizáveis ([docs/TEMA.md](docs/TEMA.md))
 
 ## English
+
+For the STORM 570 TI NB004703 (EC 1.14), use the separate [WMI variant](docs/STORM570.md). The generic package targets the original backend.
 
 **Avell Fan** is a fan control app for **Avell laptops on Linux** (Uniwill/Tongfang chassis). It is a replacement for the Windows-only Control Center. It provides a themeable GTK3 window (JSON design tokens, dark and light themes included) and a tray panel, fan profiles (BIOS auto, silent, balanced, max), editable temperature curves, CPU/GPU temperature monitoring, a battery charge limit (100/90/80 %) automatic profile switching on AC/battery, RGB keyboard brightness/color, Fn Lock and the mode button next to the power key. Install with the `.deb` from Releases. It also has a systemd service with a 90 °C failsafe and automatic fallback to BIOS control. Hardware access goes through the `tuxedo_io` / `uniwill_wmi` modules from [tuxedo-drivers](https://github.com/tuxedocomputers/tuxedo-drivers), built via DKMS. Tested on the Avell C62 LIV. Reports from other Uniwill-based laptops are welcome. Project page: [rotalabs.co/en/labs/avell-fan](https://rotalabs.co/en/labs/avell-fan).
 
