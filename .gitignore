@@ -16,3 +16,17 @@ dist/
 # STORM: local output and captures
 /storm570/artefatos/
 /storm570/logs/
+/storm570/perfis-fluidez/.trava
+/storm570/perfis-fluidez/antes-*/
+/storm570/perfis-fluidez/*.antes-*
+/storm570/perfis-fluidez/diagnosticos/
+/storm570/perfis-fluidez/medicoes/
+/storm570/perfis-fluidez/perfis/*.json
+!/storm570/perfis-fluidez/perfis/original.json
+!/storm570/perfis-fluidez/perfis/01-cpu.json
+!/storm570/perfis-fluidez/perfis/02-aplicativos.json
+!/storm570/perfis-fluidez/perfis/03-sessao.json
+!/storm570/perfis-fluidez/perfis/04-kiro.json
+!/storm570/perfis-fluidez/perfis/05-video.json
+!/storm570/perfis-fluidez/perfis/06-oomd.json
+!/storm570/perfis-fluidez/perfis/07-cargas.json

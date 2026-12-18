@@ -1,0 +1,28 @@
+[Unit]
+Description=Fluidez 05-video - manter a RTX 5070 Ti ativa depois do gpu-manager
+After=gpu-manager.service
+Before=display-manager.service
+ConditionPathExists=/sys/bus/pci/devices/0000:02:00.0/power/control
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=10s
+ExecCondition=/usr/bin/grep -qx 0x10de /sys/bus/pci/devices/0000:02:00.0/vendor
+ExecCondition=/usr/bin/grep -qx 0x2f18 /sys/bus/pci/devices/0000:02:00.0/device
+ExecCondition=/usr/bin/grep -qx 0x030000 /sys/bus/pci/devices/0000:02:00.0/class
+ExecCondition=/usr/bin/grep -qx DRIVER=nvidia /sys/bus/pci/devices/0000:02:00.0/uevent
+StandardInputText=on
+ExecStart=/usr/bin/tee /sys/bus/pci/devices/0000:02:00.0/power/control
+ExecStartPost=/usr/bin/grep -qx on /sys/bus/pci/devices/0000:02:00.0/power/control
+ExecStartPost=/usr/bin/grep -qx active /sys/bus/pci/devices/0000:02:00.0/power/runtime_status
+ProtectHome=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadOnlyPaths=/sys
+ReadWritePaths=/sys/bus/pci/devices/0000:02:00.0/power/control
+PrivateTmp=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=graphical.target

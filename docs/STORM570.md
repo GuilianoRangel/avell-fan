@@ -84,6 +84,12 @@ Os testes de bancada validaram duas curvas independentes, com 16 pontos por cana
 
 A aplicação física exige acompanhamento em repouso, base compatível e autorização para a escrita. Sem `--simular`, o prazo de 1 a 5 minutos é controlado pelo módulo. A CLI verifica a base, acompanha a tentativa e verifica o retorno ao firmware. Consulte `./avell-fan curva estado` e use `./avell-fan curva automatico` para solicitar o retorno antecipado. Se o controlador recusar a base ou indicar recuperação pendente, interrompa o ensaio. O estado de energia do uso diário pode ser incompatível com o da bancada. Os registros ficam em `storm570/logs/linux/novos/`, fora do Git.
 
+## Fluidez da sessão Ubuntu (opcional)
+
+O [guia de fluidez](../storm570/perfis-fluidez/README.md) traz os perfis de referência, as medições com 4 e 8 workers e a reversão. A partir do clone, `./avell-fan fluidez estado` apenas consulta a sessão. O comando `./avell-fan fluidez comparar 06-oomd 07-cargas` compara os arquivos de referência. O perfil 07 mantém a NVIDIA ativa, configura alertas de pressão e limita as cargas reconhecidas a uma cota de 4 CPUs, 8 GiB antes da desaceleração, teto de 12 GiB e até 4 GiB de swap. O consumo de bateria pode aumentar.
+
+Os pacotes não ativam essas políticas. Confira UID, GPU e caminhos antes de optar por elas. Em instalações anteriores continue usando o clone que iniciou o monitor para alterar ou reverter o perfil. Os dois clones compartilham os nomes das unidades e usam caminhos diferentes.
+
 ## Verificação para colaboradores
 
 ```bash

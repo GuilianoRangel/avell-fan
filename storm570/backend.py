@@ -21,6 +21,7 @@ AJUDA = """Avell Fan · STORM 570 TI
   avell-fan luz rgb|teclado|barra|perfil-luz|welcome ...   comandos do Avell Luz
   avell-fan curva estado            consulta a sessão temporária (no clone)
   avell-fan curva aplicar ARQUIVO --minutos 1 --simular
+  avell-fan fluidez estado          consulta os perfis opcionais (no clone)
   avell-fan versao
 As ventoinhas permanecem sob controle do firmware no uso diário."""
 
@@ -122,9 +123,14 @@ def main(args):
         if args[1] == "welcome" and args[2:3] != ["salvar-usb"]:
             raise ValueError("Use welcome salvar-usb para a partida do STORM.")
         os.execv("/usr/bin/avell-luz", ["avell-luz", *args[1:]])
-    elif args[0] == "curva":
-        script = Path(__file__).resolve().parent / "linux/stormctl.py"
-        params = ["perfil", *args[1:]]
+    elif args[0] in ("curva", "fluidez"):
+        raiz = Path(__file__).resolve().parent
+        if args[0] == "curva":
+            script = raiz / "linux/stormctl.py"
+            params = ["perfil", *args[1:]]
+        else:
+            script = raiz / "perfis-fluidez/fluidez"
+            params = args[1:]
         if not script.is_file():
             raise ValueError("Execute esta opção no clone do Avell Fan. Consulte docs/STORM570.md.")
         os.execv(sys.executable, [sys.executable, str(script), *params])

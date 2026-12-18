@@ -1,0 +1,15 @@
+{
+  "versao": 1,
+  "uid": 1000,
+  "data": "2026-12-15T16:02:35.666171-03:00",
+  "valores": {
+    "peso_sessao": 400,
+    "limiar_apps": "infinity",
+    "protecao_sessao": 3221225472,
+    "protecao_gerenciador": 3221225472,
+    "protecao_usuario": 3221225472,
+    "protecao_usuarios": 3221225472,
+    "kiro": true,
+    "video": "on"
+  }
+}

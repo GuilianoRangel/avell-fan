@@ -1,0 +1,51 @@
+#!/bin/bash
+# Remover apenas as configurações instaladas pelo perfil 05-video.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+[[ $(id -u) == 1000 ]] || { echo 'Execute com o usuário da sessão, sem sudo.' >&2; exit 1; }
+unit=fluidez-05-video.service
+gpuunit=fluidez-nvidia.service
+rule=99-fluidez-05-video.rules
+files=("/etc/udev/rules.d/$rule")
+for name in user.slice user-1000.slice user@1000.service; do
+    files+=("/etc/systemd/system/$name.d/40-fluidez-05-video.conf")
+done
+userunit="$HOME/.config/systemd/user/$unit"
+check_file() {
+    local path="$1" model="$2"
+    if [[ -L "$path" ]] || { [[ -e "$path" ]] && ! cmp -s "$path" "$model"; }; then
+        echo "Arquivo alterado ou link inesperado. Confira $path" >&2
+        exit 1
+    fi
+}
+check_file "$userunit" "inicializacao/$unit"
+check_file "/etc/systemd/system/$gpuunit" "inicializacao/$gpuunit"
+check_file "${files[0]}" "inicializacao/$rule"
+for file in "${files[@]:1}"; do
+    check_file "$file" "inicializacao/${file#/etc/systemd/system/}"
+done
+sha256sum -c original.sha256
+if [[ ${1:-} == --verificar ]]; then
+    echo 'Arquivos conferidos. Nenhuma alteração efetuada.'
+    exit 0
+fi
+[[ $# == 0 ]] || exit 2
+sudo -v
+if [[ -f "/etc/systemd/system/$gpuunit" ]]; then
+    sudo /usr/bin/systemctl disable --now "$gpuunit"
+    sudo /usr/bin/unlink "/etc/systemd/system/$gpuunit"
+fi
+if [[ -f "$userunit" ]]; then
+    systemctl --user disable --now "$unit"
+    unlink "$userunit"
+    systemctl --user daemon-reload
+fi
+for file in "${files[@]}"; do
+    if [[ -f "$file" ]]; then
+        sudo /usr/bin/unlink "$file"
+    fi
+done
+sudo /usr/bin/udevadm control --reload
+sudo /usr/bin/systemctl daemon-reload
+./fluidez restaurar
+./fluidez estado

@@ -1,0 +1,13 @@
+{
+  "versao": 1,
+  "uid": 1000,
+  "data": "2026-12-15T11:47:06.567512-03:00",
+  "valores": {
+    "peso_sessao": 400,
+    "limiar_apps": 25769803776,
+    "protecao_sessao": 0,
+    "protecao_gerenciador": 0,
+    "protecao_usuario": 0,
+    "protecao_usuarios": 0
+  }
+}

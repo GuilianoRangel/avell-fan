@@ -1,0 +1,9 @@
+[Unit]
+Description=Orçamento compartilhado dos testes e builds
+
+[Slice]
+CPUWeight=25
+CPUQuota=400%
+MemoryHigh=8G
+MemoryMax=12G
+MemorySwapMax=4G

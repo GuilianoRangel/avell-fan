@@ -9,7 +9,7 @@ Controle das ventoinhas (fans/coolers), da bateria e do teclado RGB de notebooks
 ![Janela do Avell Fan: perfis, temperaturas, gráfico e editor de curva](docs/janela.png)
 <sub>Captura com dados de exemplo.</sub>
 
-> **STORM 570 TI NB004703, EC 1.14** — siga o [guia do STORM](docs/STORM570.md) para instalar a variante WMI. O pacote genérico acima e os procedimentos do C62 abaixo usam outro controlador.
+> **STORM 570 TI NB004703, EC 1.14** — siga o [guia do STORM](docs/STORM570.md) para instalar a variante WMI. O pacote genérico acima e os procedimentos do C62 abaixo usam outro controlador. Os [perfis de fluidez do Ubuntu](storm570/perfis-fluidez/README.md) são opcionais.
 
 ## Por que existe
 

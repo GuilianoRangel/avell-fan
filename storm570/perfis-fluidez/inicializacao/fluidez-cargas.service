@@ -1,0 +1,14 @@
+[Unit]
+Description=Fluidez — detectar novos testes e builds da sessão
+Requires=fluidez.slice
+After=fluidez.slice
+PartOf=graphical-session.target
+
+[Service]
+Slice=background.slice
+Type=exec
+ExecStart=/usr/bin/python3 -u "@BASE@/cargas.py"
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=yes
+UMask=0077

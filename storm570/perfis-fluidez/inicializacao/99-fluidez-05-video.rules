@@ -1,0 +1,2 @@
+# RTX 5070 Ti Laptop do STORM 570 TI. Aplicar também no coldplug após initramfs.
+ACTION=="add|bind", SUBSYSTEM=="pci", KERNEL=="0000:02:00.0", ATTR{vendor}=="0x10de", ATTR{device}=="0x2f18", ATTR{class}=="0x030000", TEST=="power/control", ATTR{power/control}="on"

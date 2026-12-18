@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Fluidez — Alertas de memória
+Comment=Consultar avisos de RAM disponível e pressão de memória
+Exec=/usr/bin/python3 @FLUIDEZ@/alertas.py
+Icon=utilities-system-monitor
+Type=Application
+Terminal=false
+Categories=System;Monitor;
+Keywords=Kiro;RAM;memória;histórico;alertas;
+X-GNOME-UsesNotifications=true

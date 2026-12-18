@@ -1,0 +1,20 @@
+[Unit]
+Description=Fluidez 05-video para a sessão gráfica
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=180
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+Slice=app.slice
+ExecStart=/usr/bin/python3 %h/workspace/avell-fan/storm570/perfis-fluidez/fluidez iniciar
+RemainAfterExit=yes
+Restart=on-failure
+RestartSec=10s
+TimeoutStartSec=45s
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=graphical-session.target

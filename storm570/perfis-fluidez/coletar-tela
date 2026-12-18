@@ -1,0 +1,39 @@
+#!/bin/bash
+# Coleta pontual pelo terminal ou SSH sem depender do servidor gráfico.
+set -u
+export LC_ALL=C
+umask 077
+dir="$(dirname "$(readlink -f "$0")")/diagnosticos"
+mkdir -p "$dir" || exit 1
+out=$(mktemp "$dir/tela-$(date +%Y%m%d-%H%M%S)-XXXXXX.log") || exit 1
+echo "Coleta local em $out"
+{
+  date -Is
+  uname -r
+  cat /proc/driver/nvidia/version
+  for key in control runtime_status runtime_active_time runtime_suspended_time; do
+    printf 'NVIDIA %s ' "$key"
+    cat "/sys/bus/pci/devices/0000:02:00.0/power/$key" || echo 'indisponível'
+  done
+  journalctl --user -b --no-pager --no-hostname -o short-iso -n 10 -u fluidez-ciclo-video.service
+  free -h
+  for f in /proc/pressure/{cpu,memory,io}; do echo "$f"; cat "$f"; done
+  echo 'Threads de vídeo e tarefas em espera ininterruptível'
+  ps -eLo pid,lwp,psr,stat,wchan:28,comm | awk 'NR==1 || $4~/^D/ || /KMS thread|nvidia-modeset|gnome-shell/ {print}' | head -100
+  echo 'Eventos de vídeo e memória do boot atual'
+  timeout 6 journalctl -b --no-pager --no-hostname -o short-iso -n 120 -g 'PowerSaveMode|INFO: task KMS thread|nvWriteGpEntry|nvDIFRPrefetchSurfaces|nvkms_ioctl_from_kapi_try_pmlock|Xid \(|NVRM:.*NV_ERR|task:nvidia-modeset|GPU HANG|soft lockup|temperature above|Killed .*due to memory pressure'
+  echo 'Temperaturas em milésimos de grau e PWM bruto das ventoinhas'
+  for hw in /sys/class/hwmon/hwmon*; do
+    name=$(cat "$hw/name" 2>/dev/null)
+    case "$name" in
+      avell570) fields='temp1_label temp1_input temp2_label temp2_input pwm1 pwm2';;
+      coretemp) fields='temp1_label temp1_input';;
+      *) continue;;
+    esac
+    for key in $fields; do printf '%s %s ' "$name" "$key"; timeout 2 cat "$hw/$key" || echo 'indisponível'; done
+  done
+  timeout 6 mpstat -P ALL 1 2 | grep -E 'Average|%idle'
+  timeout 6 pidstat -u -t -C 'nvidia-modeset|gnome-shell' 1 2 | awk 'NR<=3 || /nvidia-modeset|KMS thread|gnome-shell/'
+  date -Is
+} >>"$out" 2>&1
+echo "Coleta concluída."

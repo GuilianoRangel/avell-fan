@@ -1,0 +1,342 @@
+#!/usr/bin/python3
+"""Perfis temporários de recursos do desktop. Execute como usuário da sessão."""
+import argparse
+import datetime as dt
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+import cargas
+import kiro
+import oomd
+import video
+
+BASE = Path(__file__).resolve().parent
+PROFILES = BASE / "perfis"
+LOGIN_PROFILE = "07-cargas"
+SAMPLES = BASE / "medicoes"
+UID = os.getuid()
+GIB = 1024 ** 3
+CG = Path("/sys/fs/cgroup")
+U = CG / "user.slice" / f"user-{UID}.slice"
+MANAGER = U / f"user@{UID}.service"
+SESSION = MANAGER / "session.slice"
+APPS = MANAGER / "app.slice"
+# Apenas estas propriedades podem ser escritas. As unidades vêm do UID, nunca do JSON.
+FIELDS = {
+    "peso_sessao": (SESSION, "CPUWeight", "cpu.weight"),
+    "limiar_apps": (APPS, "MemoryHigh", "memory.high"),
+    "protecao_sessao": (SESSION, "MemoryLow", "memory.low"),
+    "protecao_gerenciador": (MANAGER, "MemoryLow", "memory.low"),
+    "protecao_usuario": (U, "MemoryLow", "memory.low"),
+    "protecao_usuarios": (U.parent, "MemoryLow", "memory.low"),
+}
+
+def read(path):
+    return path.read_text().strip()
+
+def current():
+    state = {}
+    for key, (unit, _, file) in FIELDS.items():
+        val = read(unit / file)
+        state[key] = "infinity" if val == "max" else int(val)
+    state["kiro"] = kiro.status()
+    state["video"] = video.policy()
+    state["oomd"] = oomd.configured()
+    state["cargas"] = cargas.status()
+    return state
+
+def validate(state):
+    if not isinstance(state, dict) or state.keys() != (FIELDS.keys() | {"kiro", "video", "oomd", "cargas"}):
+        raise ValueError("Campos incompletos ou desconhecidos.")
+    for key, value in state.items():
+        if key == "video":
+            if value not in video.MODES:
+                raise ValueError("Política de vídeo inválida.")
+            continue
+        if key in ("kiro", "oomd", "cargas"):
+            if type(value) is not bool:
+                raise ValueError(f"Estado incompleto em {key}.")
+            continue
+        if key == "limiar_apps" and value == "infinity":
+            continue
+        if type(value) is not int:
+            raise ValueError(f"Valor inválido em {key}")
+        if key == "peso_sessao":
+            valid = 1 <= value <= 10000
+        else:
+            valid = 0 <= value <= 64*GIB and value % os.sysconf("SC_PAGE_SIZE") == 0
+            if key == "limiar_apps":
+                valid = valid and value >= GIB
+        if not valid:
+            raise ValueError(f"Valor fora dos limites em {key}")
+    return state
+
+def filename(name):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}", name):
+        raise ValueError("Use letras minúsculas, números, hífen ou sublinhado no nome.")
+    return PROFILES / (name + ".json")
+
+def load(name):
+    raw = filename(name).read_bytes()
+    if name == "original" and hashlib.sha256(raw).hexdigest() != read(BASE/"original.sha256").split()[0]:
+        raise ValueError("A soma SHA-256 do perfil original mudou.")
+    data = json.loads(raw)
+    if data["uid"] != UID or data["versao"] != 1:
+        raise ValueError("Este perfil pertence a outro usuário ou formato.")
+    data["valores"].setdefault("kiro", False)
+    # Política observada antes de criar 05-video. Preserva os JSON antigos e o hash.
+    data["valores"].setdefault("video", "auto")
+    data["valores"].setdefault("oomd", False)
+    data["valores"].setdefault("cargas", False)
+    return validate(data["valores"])
+
+def save(name, state):
+    data = {"versao": 1, "uid": UID, "data": dt.datetime.now().astimezone().isoformat(),
+            "valores": validate(state)}
+    path = filename(name)
+    with path.open("x") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+    path.chmod(0o400)
+    print("Salvo", path)
+
+def create(args):
+    state = load(args.base)
+    if args.video is not None:
+        state["video"] = args.video
+    if args.kiro is not None:
+        state["kiro"] = args.kiro == "sim"
+    if args.oomd is not None:
+        state["oomd"] = args.oomd == "sim"
+    if args.cargas is not None:
+        state["cargas"] = args.cargas == "sim"
+    if args.peso is not None:
+        state["peso_sessao"] = args.peso
+    if args.limiar_gib is not None:
+        state["limiar_apps"] = "infinity" if args.limiar_gib == "livre" else int(args.limiar_gib)*GIB
+    if args.protecao_gib is not None:
+        for key in state:
+            if key.startswith("protecao_"):
+                state[key] = args.protecao_gib*GIB
+    validate(state)
+    match = next((n for n in names() if load(n) == state), None)
+    if match:
+        raise ValueError(f"Essa configuração já existe no perfil {match}.")
+    save(args.nome, state)
+
+def names():
+    return sorted((p.stem for p in PROFILES.glob("*.json")), key=lambda s: (s != "original",s))
+
+def identify(state):
+    return next((name for name in names() if state == load(name)), "personalizado")
+
+def fmt(value, key):
+    if value == "infinity":
+        return "sem limite"
+    if key == "peso_sessao":
+        return str(value)
+    return f"{value/GIB:g} GiB"
+
+def compare(profiles):
+    print("Unidade e propriedade".ljust(44), *(name.rjust(17) for name in profiles))
+    for k, (unit, prop, _) in FIELDS.items():
+        print((unit.name + " " + prop).ljust(44), *(fmt(s[k], k).rjust(17) for s in profiles.values()))
+
+    labels = {True:"ativo", False:"inativo", None:"incompleto"}
+    print("Proteção do Kiro e alertas".ljust(44), *(labels[s["kiro"]].rjust(17) for s in profiles.values()))
+
+    print("NVIDIA power/control".ljust(44), *(s["video"].rjust(17) for s in profiles.values()))
+    print("Regra da sessão para o oomd".ljust(44),
+          *(("50% por 20s" if s["oomd"] else "padrão").rjust(17) for s in profiles.values()))
+
+    print("Limites para testes e builds".ljust(44),
+          *(labels[s["cargas"]].rjust(17) for s in profiles.values()))
+
+def system_field(key):
+    return FIELDS[key][0].parent != MANAGER
+
+def change(key, value):
+    if key == "cargas":
+        return cargas.configure(value)
+    if key == "oomd":
+        print("Sincronizando a política de pressão da sessão" if value else "Retirando a regra do perfil para o oomd", flush=True)
+        return oomd.configure(value)
+    if key == "video":
+        return video.set_policy(value)
+    if key == "kiro":
+        print("Ativando" if value else "Desativando", "proteção do Kiro e alertas", flush=True)
+        return kiro.configure(value)
+    unit, prop, _ = FIELDS[key]
+    cmd = ["/usr/bin/systemctl", "--system" if system_field(key) else "--user",
+           "--runtime", "set-property", unit.name, f"{prop}={value}"]
+    if system_field(key) and sys.stdin.isatty():
+        cmd.insert(0, "/usr/bin/sudo")
+    print("Aplicando",unit.name,prop,fmt(value,key),flush=True)
+    subprocess.run(cmd, check=True)
+    for _ in range(15):
+        if current()[key] == value:
+            return
+        time.sleep(0.1)
+    raise RuntimeError(f"O kernel não confirmou {key}.")
+
+def apply(name, session_only=False):
+    target = load(name)
+    before = current()
+    if session_only:
+        # Nenhum pedido de senha no login. systemd e udev cuidam da parte de sistema.
+        for key in (*FIELDS, "video"):
+            if key == "video" or system_field(key):
+                target[key] = before[key]
+    if not session_only and target["video"] == "on" and not video.supported():
+        raise RuntimeError("RTX 5070 Ti com driver NVIDIA não encontrada em 0000:02:00.0.")
+    keys = [k for k in (*FIELDS, "kiro", "video", "oomd", "cargas") if before[k] != target[k]]
+    # O arquivo pode estar presente após a perda do registro no daemon.
+    if target["oomd"] and before["oomd"] and not oomd.status()[0]:
+        keys.append("oomd")
+    if not session_only and target["video"] == before["video"] == "on" and video.status() != "active":
+        raise RuntimeError("A política está em on, mas a GPU não está ativa. Confira com estado.")
+    if not keys:
+        if not session_only:
+            print("Já está ativo",name)
+        return
+    if "limiar_apps" in keys and target["limiar_apps"] != "infinity":
+        limit = target["limiar_apps"]
+        if int(read(APPS / "memory.current")) >= limit - GIB:
+            raise RuntimeError("Menos de 1 GiB de folga no limiar proposto. Tente após a carga cair.")
+    # Reduzir a proteção de cima para baixo. Aumentar de baixo para cima.
+    decreasing = [k for k in keys if k.startswith("protecao_") and target[k] < before[k]]
+    order = decreasing[::-1] + [k for k in keys if k not in decreasing]
+    changed = []
+    try:
+        for k in order:
+            if current()[k] != before[k]:
+                raise RuntimeError(f"Mudança concorrente em {k}.")
+            changed.append(k)
+            change(k,target[k])
+        if current() != target:
+            raise RuntimeError("A leitura final divergiu do perfil.")
+        if target["oomd"] and not session_only:
+            oomd.verify()
+    except (Exception, KeyboardInterrupt):
+        for k in reversed(changed):
+            try:
+                if k in ("kiro", "cargas") or current()[k] != before[k]:
+                    change(k, before[k] if before[k] is not None else True)
+            except (Exception, KeyboardInterrupt) as error:
+                print("Falha na reversão de",k,error,file=sys.stderr)
+        print("Reversão conferida." if current()==before else "Reversão incompleta. Confira com estado.", file=sys.stderr)
+        raise
+    if not session_only:
+        print("Perfil ativo confirmado pelo kernel",name)
+
+def startup():
+    load("original")
+    target = load(LOGIN_PROFILE)
+    apply(LOGIN_PROFILE, session_only=True)
+    actual = current()
+    wrong = [key for key in target if actual[key] != target[key]]
+    if video.status() != "active":
+        wrong.append("runtime_status")
+    if wrong:
+        raise RuntimeError("Sessão aplicada. Conferir no sistema: " + ", ".join(wrong))
+    # Se o daemon estiver iniciando, a unidade tentará de novo sem remover a proteção do Kiro.
+    if target["oomd"]:
+        oomd.verify()
+    print(LOGIN_PROFILE, "confirmado no login. GPU on/active, sessão protegida e alertas ativos.")
+
+def main():
+    if UID == 0:
+        raise ValueError("Execute sem sudo. Só as propriedades do sistema pedem autenticação.")
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="op",required=True)
+    commands.add_parser("iniciar", help="Aplicar no login apenas a parte do usuário e conferir o sistema.")
+    commands.add_parser("executar", help="Iniciar um comando dentro do orçamento de testes e builds.").add_argument("comando", nargs=argparse.REMAINDER)
+    commands.add_parser("alertas", help="Consultar os últimos avisos de memória.")
+    for cmd in ("estado","listar","restaurar","resultados"):
+        commands.add_parser(cmd)
+    for cmd in ("salvar","aplicar"):
+        commands.add_parser(cmd).add_argument("nome")
+    new = commands.add_parser("criar", help="Deriva um perfil sem aplicá-lo.")
+    new.add_argument("nome")
+    new.add_argument("--base", required=True)
+    new.add_argument("--video", choices=video.MODES, help="NVIDIA em auto ou on (sem suspensão PCI em uso)")
+    new.add_argument("--kiro", choices=["sim","nao"], help="Proteger Kiro e ativar avisos de memória")
+    new.add_argument("--oomd", choices=["sim","nao"], help="Sincronizar a pressão da sessão em 50%% por 20s")
+    new.add_argument("--cargas", choices=["sim","nao"], help="Limitar testes e builds na sessão")
+    new.add_argument("--peso", type=int, help="Peso de CPU da sessão entre 1 e 10000")
+    new.add_argument("--limiar-gib", help="GiB inteiros para os aplicativos ou 'livre'")
+    new.add_argument("--protecao-gib", type=int, help="GiB inteiros para a sessão e seus ancestrais")
+    commands.add_parser("comparar").add_argument("nomes",nargs="+")
+    measure = commands.add_parser("medir")
+    measure.add_argument("segundos",type=int,nargs="?",default=30)
+    measure.add_argument("--rotulo",default="sem-rotulo")
+    args = parser.parse_args()
+    if args.op == "executar":
+        return cargas.run(args.comando[1:] if args.comando[:1] == ["--"] else args.comando)
+    with (BASE/".trava").open("a") as lock:
+        mode = fcntl.LOCK_EX if args.op in ("criar","salvar","aplicar","restaurar","iniciar") else fcntl.LOCK_SH
+        try:
+            fcntl.flock(lock,mode|fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("Há outra operação em andamento. Aguarde ou encerre a medição com Ctrl+C.")
+        if args.op == "iniciar":
+            startup()
+        elif args.op == "alertas":
+            import alertas
+            print(alertas.text())
+        elif args.op == "criar":
+            create(args)
+        elif args.op == "salvar":
+            save(args.nome,current())
+        elif args.op == "listar":
+            compare({n:load(n) for n in names()})
+        elif args.op == "comparar":
+            compare({n:load(n) for n in args.nomes})
+        elif args.op == "estado":
+            state = current()
+            if state["cargas"] is None and cargas.other_checkout():
+                state["cargas"] = True
+                print("Monitor ativo em outro clone. Use o clone de origem para alterar os limites.")
+            print("Perfil ativo",identify(state))
+            compare({"atual":state})
+            ok, detail = oomd.status()
+            print("systemd-oomd", detail)
+            if state["oomd"] and not ok:
+                print("ATENÇÃO — monitoramento efetivo diferente do perfil.", file=sys.stderr)
+            if state["cargas"]:
+                for path in cargas.desktop_groups():
+                    print(path.name, "protegido" if kiro.protected(path) else "sem proteção")
+                print("Testes e builds — 4 CPUs, RAM 8 GiB (teto 12 GiB), swap até 4 GiB")
+                print("Consumo das cargas", fmt(int(read(cargas.TARGET/"memory.current")), "memória"),
+                      "de RAM e", fmt(int(read(cargas.TARGET/"memory.swap.current")), "swap"), "de swap")
+            print("Estado atual da NVIDIA", video.status())
+            if state["kiro"] is not False:
+                paths = kiro.groups()
+                if not paths:
+                    print("Nenhum grupo do Kiro aberto para conferir.")
+                for path in paths:
+                    print(path.name, "protegido" if kiro.protected(path) else "sem proteção")
+            print("Memória dos aplicativos",fmt(int(read(APPS/"memory.current")),"limiar_apps"))
+        elif args.op == "medir":
+            from metricas import measure_window
+            state = current()
+            measure_window(SAMPLES,MANAGER,identify(state),args.segundos,args.rotulo,lambda:current()==state)
+        elif args.op == "resultados":
+            from metricas import results
+            results(SAMPLES)
+        else:
+            load("original")
+            apply("original" if args.op=="restaurar" else args.nome)
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError,ValueError,KeyError,RuntimeError,subprocess.SubprocessError,KeyboardInterrupt) as e:
+        sys.exit(f"Operação interrompida. {e}")
