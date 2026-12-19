@@ -7,6 +7,13 @@ import re
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
+PISO_OEM = (0, 30, 35, 40, 50, 55, 60, 70, 80, 90, 100, 100, 100, 100, 100, 100)
+# Limiares ativos de EC 1.14, na mesma ordem de gx_base no módulo.
+LIMIARES = {
+    "CPU": bytes.fromhex("3034383c4044484c5055ffffffffffff002e32363a3e42464a4e52ffffffffff"),
+    "GPU": bytes.fromhex("2e32363a3e42464a4e51ffffffffffff002c3034383c4044484c50ffffffffff"),
+}
+
 
 def ler_capturas(caminho):
     if caminho.suffix.lower() == ".zip":
@@ -44,30 +51,30 @@ def bloco_ec(perfil, canal):
     return bytes(subida + descida + [2 * p["Duty"] for p in pontos])
 
 
+def validar_canal(perfil, canal):
+    """Mesmos limites no editor, na importação e antes da transação."""
+    bloco = bloco_ec(perfil, canal)
+    if bloco[:32] != LIMIARES[canal]:
+        raise ValueError(f"{canal}: limiares incompatíveis com a tabela M4T1.")
+    duty = [valor // 2 for valor in bloco[32:]]
+    if duty != sorted(duty) or any(v < piso for v, piso in zip(duty, PISO_OEM)):
+        raise ValueError(f"{canal}: use uma curva crescente ou constante acima dos mínimos do firmware.")
+    return duty
+
+
 def curvas_linux(caminho, nome, piso_cpu=0, piso_gpu=0, pontos_cpu=(), pontos_gpu=(), salvar=None):
     """Emite apenas curvas representáveis pelo pulso M4T1 da V31."""
     nome = nome.removesuffix(".json") + ".json"
     perfis = [perfil for item, perfil in ler_perfis(caminho) if item == nome]
     if len(perfis) != 1:
         raise ValueError(f"Esperava um perfil {nome}, encontrei {len(perfis)}.")
-    # Limiares ativos de EC 1.14, na mesma ordem de gx_base no módulo.
-    limiares = {
-        "CPU": bytes.fromhex("3034383c4044484c5055ffffffffffff002e32363a3e42464a4e52ffffffffff"),
-        "GPU": bytes.fromhex("2e32363a3e42464a4e51ffffffffffff002c3034383c4044484c50ffffffffff"),
-    }
-    piso_oem = (0, 30, 35, 40, 50, 55, 60, 70, 80, 90, 100, 100, 100, 100, 100, 100)
     pisos = {"CPU": piso_cpu, "GPU": piso_gpu}
     if any(type(p) is not int or not 0 <= p <= 100 for p in pisos.values()):
         raise ValueError("Cada piso deve ser uma porcentagem inteira de 0 a 100.")
     ajustes = {"CPU": pontos_cpu, "GPU": pontos_gpu}
     curvas = []
-    for canal, esperado in limiares.items():
-        bloco = bloco_ec(perfis[0], canal)
-        if bloco[:32] != esperado:
-            raise ValueError(f"{canal}: limiares incompatíveis com a tabela M4T1 da V31.")
-        duty = [valor // 2 for valor in bloco[32:]]
-        if duty != sorted(duty) or any(v < piso for v, piso in zip(duty, piso_oem)):
-            raise ValueError(f"{canal}: curva fora das condições aceitas pela V31.")
+    for canal in LIMIARES:
+        duty = validar_canal(perfis[0], canal)
         duty = [max(v, pisos[canal]) for v in duty]
         editados = set()
         for ajuste in ajustes[canal]:
@@ -75,7 +82,7 @@ def curvas_linux(caminho, nome, piso_cpu=0, piso_gpu=0, pontos_cpu=(), pontos_gp
             if not ponto:
                 raise ValueError(f"{canal}: use T0 a T15 e porcentagem inteira, por exemplo T1=35.")
             indice, valor = map(int, ponto.groups())
-            if indice in editados or valor < max(piso_oem[indice], pisos[canal]):
+            if indice in editados or valor < max(PISO_OEM[indice], pisos[canal]):
                 raise ValueError(f"{canal}: ajuste repetido ou abaixo do piso em T{indice}.")
             editados.add(indice)
             duty[indice] = valor

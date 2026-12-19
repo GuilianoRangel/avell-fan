@@ -38,7 +38,7 @@ O Avell Fan troca o Control Center por um serviço com interface própria:
 | Modelo | Status |
 |---|---|
 | Avell C62 LIV (i7‑10750H, RTX 2060) | ✅ testado: fans, perfis, limite de carga, botão de modo e luz do botão |
-| [Avell STORM 570 TI NB004703](docs/STORM570.md) | Experimental · sensores e PWM, perfis nativos, botão físico, teclado RGB por tecla e barra. Curvas apenas em sessões temporárias. |
+| [Avell STORM 570 TI NB004703](docs/STORM570.md) | Experimental · sensores e PWM, perfis nativos, botão físico, teclado RGB por tecla, barra e editor de curvas com simulação. [V48 e testes de bancada](docs/STORM570.md#v48-em-desenvolvimento). |
 | Outros Avell com BIOS Uniwill | ❓ provável, não testado |
 | Outros notebooks com chassi Uniwill/Tongfang | ❓ provável, não testado |
 

@@ -3,6 +3,8 @@ from contextlib import ExitStack
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest import TestCase
 import time
 from unittest.mock import patch
 import subprocess
@@ -47,6 +49,81 @@ def testar_partida(gui, painel, aguardar):
                     cli.assert_called_once_with("welcome", "salvar-usb", *argumentos, "--aplicar")
                 else:
                     cli.assert_not_called()
+
+
+def testar_ventoinhas(gui, w):
+    painel, vent = w.ventoinhas, gui.VENT
+    falha = TestCase().assertRaises
+    estado = dict(temp_cpu=53, temp_gpu=44, fan1_pct=29, fan2_pct=30, perfil="desempenho", tomada=True)
+    idle = dict(phase="idle", checks="0", total="0", attempt="0")
+    w.secoes["curvas"].set_active(True)
+    w.atualizar(estado, idle)
+    assert not painel.aplicar.get_sensitive() and not painel.parar.get_sensitive()
+    assert "29%" in painel.telemetria["CPU"].get_text() and w.radios["desempenho"].get_active()
+    assert painel.valores[1] == 30
+    painel.percentual.set_value(33)
+    painel.abas["GPU"].set_active(True)
+    assert painel.valores[1] == 35
+    grafico = painel.grafico
+    with patch.object(grafico, "get_allocated_width", return_value=800), \
+            patch.object(grafico, "get_allocated_height", return_value=218):
+        x, y = grafico.xy(1, 35)
+        grafico.pressionar(None, SimpleNamespace(button=1, x=x, y=y))
+        grafico.mover(None, SimpleNamespace(y=grafico.xy(1, 12)[1]))
+        assert painel.valores[1] == 30
+        grafico.mover(None, SimpleNamespace(y=grafico.xy(1, 32)[1]))
+        grafico.soltar()
+    assert painel.valores[1] == 32 and painel.curvas["CPU"][1] == 33
+    painel.ponto.set_active(10)
+    assert not painel.percentual.get_sensitive() and painel.valores[10] == 100
+    with TemporaryDirectory() as pasta:
+        arq = Path(pasta) / "teste.json"
+        vent.salvar(arq, painel.curvas)
+        assert vent.carregar(arq) == painel.curvas
+        with falha(ValueError):
+            vent.salvar(arq, painel.padrao)
+        for i, chave, valor in [(0, "UpT", 1), (1, "UpT", 49), (1, "Duty", 29),
+                                (1, "Duty", 36), (1, "Duty", 30.5), (2, "ID", 1)]:
+            dados = json.loads(vent.MODELO.read_text())
+            dados["CPU"][i][chave] = valor
+            arq.write_text(json.dumps(dados))
+            with falha(ValueError):
+                vent.carregar(arq)
+    assert "Simulação concluída" in vent.testar(painel.curvas, 1)
+    custom = dict(estado, perfil="custom")
+    with patch.object(vent, "executar") as cli, patch.object(gui.STORM, "sessao_curva", return_value=idle), \
+            patch.object(gui.STORM, "estado_painel", return_value=estado) as ler:
+        with falha(ValueError):
+            vent.testar(painel.curvas, 1, gui.STORM)
+        assert cli.call_count == 1 and cli.call_args.args[-1] == "--simular"
+        ler.return_value = custom
+        cli.reset_mock()
+        cli.side_effect = ["", ValueError("base recusada")]
+        with falha(ValueError):
+            vent.testar(painel.curvas, 1, gui.STORM)
+        assert cli.call_count == 2 and cli.call_args.args == ("base-bancada",)
+        cli.side_effect = None
+        cli.reset_mock()
+        vent.testar(painel.curvas, 5, gui.STORM)
+        previa, base, escrita = cli.call_args_list
+        assert previa.args == (*escrita.args, "--simular") and base.args == ("base-bancada",)
+        assert escrita.args[-2:] == ("--minutos", "5")
+        vent.encerrar("7")
+        cli.assert_called_with("perfil", "automatico", "--tentativa", "7")
+    painel.atualizar(custom, idle)
+    assert painel.aplicar.get_sensitive()
+    for s in (None, dict(custom, tomada=False), dict(custom, temp_cpu=75), dict(custom, temp_gpu=75)):
+        painel.atualizar(s, idle)
+        assert not painel.aplicar.get_sensitive()
+    for fase, checks in (("recovery", "1"), ("active", "0"), ("active", "1"), ("active", "6")):
+        w.atualizar(custom, dict(phase=fase, checks=checks, total="6", attempt="7"))
+        assert not painel.aplicar.get_sensitive() and not any(b.get_sensitive() for b in w.radios.values())
+        assert painel.parar.get_sensitive() == (fase == "active" and checks == "1")
+    painel.restaurar.clicked()
+    assert painel.valores[1] == 35 and painel.curvas["CPU"][1] == 33
+    painel.desfazer.clicked()
+    assert painel.curvas == painel.padrao
+    w.secoes["ventoinhas"].set_active(True)
 
 
 def testar_iluminacao(gui, w):
@@ -217,6 +294,7 @@ def exercise(storm):
         panel = gui.PainelBandeja(app)
         if storm:
             assert not hasattr(w, "editor")
+            testar_ventoinhas(gui, w)
             testar_iluminacao(gui, w)
             for profile, ac in (("equilibrado", False), ("desempenho", True), ("custom", True), (None, False)):
                 state = dict(temp_cpu=56, temp_gpu=40, fan1_pct=30, fan2_pct=40,
@@ -261,6 +339,7 @@ def exercise(storm):
                 assert len(w.grafico.hist) == 2 and worker.call_count == 2
         else:
             assert hasattr(w, "editor") and "auto" in w.radios
+            assert not hasattr(w, "ventoinhas") and "curvas" not in w.secoes
         change.assert_not_called()
         w.destroy()
         panel.destroy()

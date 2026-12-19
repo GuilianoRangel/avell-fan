@@ -20,7 +20,9 @@ AJUDA = """Avell Fan · STORM 570 TI
   avell-fan proximo                 alterna os perfis disponíveis
   avell-fan luz                     abre o Avell Luz
   avell-fan luz rgb|teclado|barra|perfil-luz|welcome ...   comandos do Avell Luz
-  avell-fan curva estado            consulta a sessão temporária (no clone)
+  avell-fan curva estado            consulta a sessão temporária
+  avell-fan curva diagnostico [--observar SEGUNDOS]  compara a base M4T1 sem escrita
+  avell-fan curva sonda-custom      compara as três bases de Custom em leitura
   avell-fan curva aplicar ARQUIVO --minutos 1 --simular
   avell-fan fluidez estado          consulta os perfis opcionais (no clone)
   avell-fan versao
@@ -60,8 +62,8 @@ def conferir_modelo():
 
 def versao_modulo():
     versao = ler(SYS / "module" / DRIVER / "version")
-    if versao not in ("46", "47"):
-        raise ValueError("Requer o módulo storm570_wmi V46 ou V47. Consulte docs/STORM570.md.")
+    if versao not in ("46", "47", "48"):
+        raise ValueError("Requer o módulo storm570_wmi V46, V47 ou V48. Consulte docs/STORM570.md.")
     return versao
 
 
@@ -101,6 +103,39 @@ def sensores():
 
 def estado():
     return dict(sensores(), perfil=atual(), tomada=tomada())
+
+
+def sessao_curva():
+    """fan_session continua legível enquanto a transação ocupa platform_profile."""
+    conferir_modelo()
+    versao_modulo()
+    base = SYS / "bus/wmi/devices/ABBC0F6F-8EA1-11D1-00A0-C90629100000"
+    dados = dict(item.split("=") for item in ler_wmi(base / "fan_session").split())
+    if dados.get("phase") not in ("idle", "staging", "active", "restoring", "recovery"):
+        raise ValueError("Fase da curva desconhecida.")
+    for chave in ("attempt", "checks", "total"):
+        if not dados.get(chave, "").isdecimal():
+            raise ValueError("Leitura incompleta da sessão de curvas.")
+    if (int(dados["attempt"]) > 0xffffffff or int(dados["checks"]) > int(dados["total"])
+            or (dados["phase"] == "active" and int(dados["total"]) not in range(6, 31, 6))):
+        raise ValueError("Contadores inválidos na sessão de curvas.")
+    return dados
+
+
+def estado_painel(sessao):
+    if not sessao or sessao["phase"] == "idle":
+        return estado()
+    if sessao["phase"] != "active" or not int(sessao["checks"]):
+        return None
+    # Última amostra da própria tentativa. O firmware usa passos de 0,5%.
+    try:
+        cpu, gpu, p1, p2 = (int(sessao[k]) for k in ("cpu_temp", "gpu_temp", "cpu_duty", "gpu_duty"))
+    except (KeyError, ValueError):
+        return None
+    if not (0 < cpu < 255 and 0 < gpu < 255 and 0 <= p1 <= 200 and 0 <= p2 <= 200):
+        return None
+    return dict(temp_cpu=cpu, temp_gpu=gpu, fan1_pct=round(p1 / 2), fan2_pct=round(p2 / 2),
+                perfil="custom", tomada=tomada())
 
 
 def solicitar_perfil(ativo, nome, na_tomada):

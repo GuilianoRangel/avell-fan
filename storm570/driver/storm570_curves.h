@@ -478,10 +478,10 @@ static int capture_profile_base(struct wmi_device *wdev)
 	return 0;
 }
 
-static int start_profile_pulse(struct wmi_device *wdev)
+static int check_profile_state(struct wmi_device *wdev, bool staged)
 {
 	static const u16 addr[] = { 0x0751, 0x07c5, 0x07c6, 0x0727, 0x0741 };
-	const u8 expected[] = { 0, 0xa0, 4, 0xc0, initial_profile };
+	const u8 expected[] = { 0, staged ? 0xa0 : 0x20, staged ? 4 : 0, 0xc0, initial_profile };
 	u8 value;
 	int i, ret;
 
@@ -490,6 +490,15 @@ static int start_profile_pulse(struct wmi_device *wdev)
 		if (ret || value != expected[i])
 			return ret ? ret : record_failure("profile-base", addr[i], expected[i], value, -EBUSY);
 	}
+	return 0;
+}
+
+static int start_profile_pulse(struct wmi_device *wdev)
+{
+	int ret = check_profile_state(wdev, true);
+
+	if (ret)
+		return ret;
 	profile_pending = true;
 	return checked_write(wdev, 0x0741, 1);
 }
@@ -1065,6 +1074,12 @@ static ssize_t fan_gpu_t1_test_store(struct device *dev, struct device_attribute
 		ret = verify_gx_image(wdev, blank ? 0 : 60);
 	if (!ret && manual)
 		ret = capture_profile_base(wdev);
+	/* The full bank read can take seconds. Check again under both locks
+	 * before changing the split selector or writing any table cell. */
+	if (!ret && manual)
+		ret = custom_temperature(wdev);
+	if (!ret && manual)
+		ret = check_profile_state(wdev, false);
 	if (ret)
 		goto out;
 	WRITE_ONCE(curve_phase, STAGING);

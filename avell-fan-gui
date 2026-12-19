@@ -89,10 +89,15 @@ VERSION = getattr(core, "VERSION", "1.0")
 PERFIS_UI = [("auto", "Automático", "BIOS decide"), ("silencioso", "Silencioso", "Mínimo de ruído"),
              ("equilibrado", "Equilibrado", "Dia a dia"), ("maximo", "Máximo", "100% sempre")]
 if STORM:
-    caminho_luz = os.path.join(os.path.dirname(STORM.__file__), "iluminacao.py")
-    spec_luz = importlib.util.spec_from_file_location("storm_iluminacao", caminho_luz)
-    LUZ = importlib.util.module_from_spec(spec_luz)
-    spec_luz.loader.exec_module(LUZ)
+    def carregar_painel(nome):
+        caminho = os.path.join(os.path.dirname(STORM.__file__), nome + ".py")
+        spec = importlib.util.spec_from_file_location("storm_" + nome, caminho)
+        modulo = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(modulo)
+        return modulo
+
+    LUZ = carregar_painel("iluminacao")
+    VENT = carregar_painel("ventoinhas")
     PERFIS_UI = [("economia", "Economia", "Office · LED verde"),
                  ("equilibrado", "Balanceado", "Game · LED azul"),
                  ("desempenho", "Desempenho", "Turbo · LED roxo")]
@@ -724,7 +729,7 @@ class Janela(Gtk.ApplicationWindow):
         g = None
         secoes = (("ventoinhas", "Ventoinhas"), ("energia", "Energia"), ("teclado", "Teclado"))
         if STORM:
-            secoes = (("ventoinhas", "Monitor"), ("teclado", "Iluminação"))
+            secoes = (("ventoinhas", "Monitor"), ("curvas", "Ventoinhas"), ("teclado", "Iluminação"))
         for nome, titulo in secoes:
             tb = Gtk.RadioButton.new_with_label_from_widget(g, titulo)
             tb.set_mode(False)
@@ -747,6 +752,7 @@ class Janela(Gtk.ApplicationWindow):
 
         self.banner = Banner()
         root.pack_start(self.banner, False, False, 0)
+        container_perfis = root
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=120,
                                vhomogeneous=False)
         root.pack_start(self.stack, True, True, 0)
@@ -781,7 +787,15 @@ class Janela(Gtk.ApplicationWindow):
             seg.pack_start(rb, True, True, 0)
             self.radios[nome] = rb
         sec.pack_start(seg, False, False, 0)
-        root.pack_start(sec, False, False, 0)
+        if STORM:
+            # Um único seletor para o monitor e as curvas. Mantém o mesmo
+            # bloqueio de trocas em sessão ativa e de Desempenho na bateria.
+            container_perfis.pack_start(sec, False, False, 0)
+            container_perfis.reorder_child(sec, 1)
+            self.stack.connect("notify::visible-child-name",
+                               lambda stack, _: sec.set_visible(stack.get_visible_child_name() != "teclado"))
+        else:
+            root.pack_start(sec, False, False, 0)
 
         # leituras
         grid = Gtk.Grid(column_spacing=12, column_homogeneous=True)
@@ -819,12 +833,17 @@ class Janela(Gtk.ApplicationWindow):
         self.info_storm = label("", "muted")
         self.info_storm.set_line_wrap(True)
         fans.pack_start(self.info_storm, False, False, 0)
-        fans.pack_start(label("O firmware controla as ventoinhas. O PWM indica o comando enviado em porcentagem.", "muted"), False, False, 0)
+        fans.pack_start(label("O PWM indica o comando enviado em porcentagem.", "muted"), False, False, 0)
+        pagina = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.stack.add_named(pagina, "curvas")
         try:
             STORM.conferir_modelo()
         except ValueError as exc:
+            pagina.pack_start(label(str(exc), "muted"), False, False, 0)
             luz.pack_start(label(str(exc), "muted"), False, False, 0)
             return
+        self.ventoinhas = VENT.Painel(self, STORM, T, cairo_font)
+        pagina.pack_start(self.ventoinhas, False, False, 0)
         if not os.access(LUZ.CLI, os.X_OK):
             luz.pack_start(label("Instale o pacote avell-luz para habilitar o controle.", "muted"), False, False, 0)
             return
@@ -1286,8 +1305,10 @@ class Janela(Gtk.ApplicationWindow):
                 self.banner.show_msg(erro, "error")
             self.app.atualizar()
 
-    def atualizar(self, s):
+    def atualizar(self, s, sessao=None):
         if STORM:
+            if hasattr(self, "ventoinhas"):
+                self.ventoinhas.atualizar(s, sessao)
             perfil = s["perfil"] if s else None
             self._sync = True
             self.radios.get(perfil, self.sem_perfil).set_active(True)
@@ -1295,8 +1316,10 @@ class Janela(Gtk.ApplicationWindow):
             for nome, botao in self.radios.items():
                 botao.set_sensitive(perfil in NOME and (nome != "desempenho" or s["tomada"])
                                     and not getattr(self.app, "trocando", False))
-            if not s:
-                self.info_storm.set_text("Leitura indisponível. Confira o modelo, o módulo V46 ou V47 e os perfis nativos.")
+            if sessao and sessao["phase"] != "idle":
+                self.info_storm.set_text(VENT.bloqueio(s, sessao))
+            elif not s:
+                self.info_storm.set_text("Leitura indisponível. Confira o modelo, o módulo V46, V47 ou V48 e os perfis nativos.")
             elif perfil == "custom":
                 self.info_storm.set_text("Modo personalizado ou ocupado. Use o botão físico para retomar um perfil nativo.")
             else:
@@ -1306,7 +1329,7 @@ class Janela(Gtk.ApplicationWindow):
             self.mostrar_teclado()
         if s is None:
             if STORM:
-                self.pill.set_text("WMI indisponível")
+                self.pill.set_text("Curvas" if sessao and sessao["phase"] != "idle" else "WMI indisponível")
                 for card in (self.card_cpu, self.card_gpu, self.card_fan1, self.card_fan2):
                     card.set(None, "", 0)
                 return
@@ -1618,17 +1641,21 @@ class App(Gtk.Application):
         return True
 
     def ler_storm(self, geracao):
-        estado, ocupado = None, False
+        estado, ocupado, sessao = None, False, None
         try:
-            estado = STORM.estado()
+            try:
+                sessao = STORM.sessao_curva()
+            except (ValueError, OSError):
+                pass  # Sem controle de curvas, manter a leitura normal do monitor.
+            estado = STORM.estado_painel(sessao)
         except STORM.WmiOcupado:
             ocupado = True
         except (OSError, ValueError):
             pass
         finally:
-            GLib.idle_add(self.receber_storm, geracao, estado, ocupado)
+            GLib.idle_add(self.receber_storm, geracao, estado, ocupado, sessao)
 
-    def receber_storm(self, geracao, estado, ocupado):
+    def receber_storm(self, geracao, estado, ocupado, sessao=None):
         self.lendo_storm = False
         if geracao != self.geracao_perfil:
             # A consulta começou antes da troca de perfil.
@@ -1639,10 +1666,10 @@ class App(Gtk.Application):
             # Não duplicar o último ponto do gráfico durante uma disputa pelo EC.
             return False
         self.ultima_amostra = agora if estado is not None else None
-        self.exibir_status(estado)
+        self.exibir_status(estado, sessao)
         return False
 
-    def exibir_status(self, s):
+    def exibir_status(self, s, sessao=None):
         if STORM:
             for nome, item in self.itens_perfil.items():
                 item.set_sensitive(bool(s and s["perfil"] in NOME and (nome != "desempenho" or s["tomada"])))
@@ -1650,7 +1677,7 @@ class App(Gtk.Application):
             amostra = (s["temp_cpu"], s["temp_gpu"], max(s["fan1_pct"], s["fan2_pct"]))
             (self.janela.grafico.hist if self.janela else self.hist_pendente).append(amostra)
         if self.janela is not None and self.janela.get_visible():
-            self.janela.atualizar(s)
+            self.janela.atualizar(s, sessao)
         if self.painel is not None:
             self.painel.atualizar(s)
         if self.status_icon is not None:

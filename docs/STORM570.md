@@ -2,13 +2,13 @@
 
 Esta variante atende ao **Avell 570 TI, placa STORM 570 TI, SKU NB004703, EC 1.14**. A referência de hardware usa Ubuntu 26.04.1 amd64, kernel 7.0.0-48-generic e Secure Boot ativo com a chave local do DKMS cadastrada. Outros kernels e revisões ainda precisam de validação.
 
-O aplicativo identifica o modelo pelo DMI. No STORM, usa a telemetria de `avell570` e os perfis de `avell-storm570` publicados pelo [módulo WMI V47](../storm570/driver/storm570_wmi.c). As ventoinhas ficam sob controle do firmware no uso diário. Para o C62 LIV, continuam disponíveis o serviço, o editor de curvas e o driver originais do [Avell Fan](../README.md).
+O aplicativo identifica o modelo pelo DMI. No STORM, usa a telemetria de `avell570` e os perfis de `avell-storm570` publicados pelo [módulo WMI](../storm570/driver/storm570_wmi.c). As ventoinhas ficam sob controle do firmware no uso diário. Para o C62 LIV, continuam disponíveis o serviço, o editor de curvas e o driver originais do [Avell Fan](../README.md).
 
-A [validação da V47](#resultados-da-v47) usou a interface do clone e o módulo recarregado na sessão. **A carga automática da V47 após reiniciar o Ubuntu ainda precisa de validação.**
+A [validação da V47](#resultados-da-v47) usou a interface do clone e o módulo recarregado na sessão. Em 19/12, uma segunda série confirmou a V47 carregada no boot com a fonte conectada. A V48 continua experimental.
 
 ## Começar sem alterar o notebook
 
-Com o módulo V46 ou V47 já carregado e os perfis nativos habilitados, rode na raiz do clone, sem sudo.
+Com o módulo V46, V47 ou V48 já carregado e os perfis nativos habilitados, rode na raiz do clone, sem sudo.
 
 ```bash
 ./avell-fan status
@@ -20,6 +20,10 @@ No STORM, `./testar.sh` sem argumentos faz a mesma leitura de `status`. Se o dri
 
 ## Pacotes para Ubuntu amd64
 
+O conjunto atual reúne a interface `1.1+storm4` com Monitor, Ventoinhas e Iluminação, o Avell Luz `0.2.0-1+storm2` e o DKMS `48-1+storm1`. A revisão do Avell Luz distingue a nova cópia da CLI compartilhada da que acompanhava a V47. O APT também resolve a dependência de `python3-gi-cairo` para o gráfico.
+
+**A V48 é experimental.** O código de curvas passou em simulação e o módulo compilou para o kernel de referência. A validação física desta revisão ainda está pendente. O editor e o diagnóstico continuam disponíveis no clone com a V47 instalada.
+
 **Use apenas a variante STORM neste modelo.** O instalador e o pacote genéricos usam outro controlador WMI. O pacote de interface STORM declara conflito com `avell-fan`. Se já houver uma instalação manual em `/usr/local` ou um serviço legado em execução, confira a migração antes de remover pacotes. Quem já tem o driver e o Avell Luz pode testar a interface diretamente pelo clone.
 
 Com Git, Make, dpkg-dev e os cabeçalhos correspondentes ao kernel, gere os três pacotes sem sudo. O módulo precisa da API de `platform_profile` do kernel de referência.
@@ -28,7 +32,13 @@ Com Git, Make, dpkg-dev e os cabeçalhos correspondentes ao kernel, gere os trê
 ./packaging/build-storm570.sh
 cd dist/storm570
 sha256sum -c SHA256SUMS
-sudo apt install ./avell-storm570-dkms_47-1+storm1_amd64.deb ./avell-luz_0.2.0-1+storm1_amd64.deb ./avell-fan-storm570_1.1+storm3_amd64.deb
+apt-get -s install ./avell-storm570-dkms_48-1+storm1_amd64.deb ./avell-luz_0.2.0-1+storm2_amd64.deb ./avell-fan-storm570_1.1+storm4_amd64.deb
+```
+
+Para instalar o conjunto, confira a simulação e execute na mesma pasta. A remoção do pacote genérico também remove seu DKMS `avell-fan-drivers`. Para manter a instalação genérica enquanto avalia o driver, use o [teste isolado](#testar-só-o-dkms-v48-com-a-interface-do-clone).
+
+```bash
+sudo apt install ./avell-storm570-dkms_48-1+storm1_amd64.deb ./avell-luz_0.2.0-1+storm2_amd64.deb ./avell-fan-storm570_1.1+storm4_amd64.deb
 ```
 
 Revise a transação do APT. Em uma instalação com o pacote genérico anterior, o APT propõe removê-lo e substituir sua interface pela variante STORM. O pacote `python3-gi-cairo` é necessário para desenhar o gráfico. O DKMS compila o módulo para a máquina de destino. Com Secure Boot, confirme a assinatura e o cadastro da chave antes de depender da carga no próximo boot. A instalação não substitui o módulo já carregado. Após inicializar, confira o vínculo antes de testar os controles.
@@ -42,23 +52,23 @@ powerprofilesctl list
 avell-fan status
 ```
 
-O esperado é versão 47, parâmetro `Y` e driver de plataforma `platform_profile`. O pacote da interface não instala o serviço de controle legado, módulos TUXEDO ou regras de sessão. Para remover só a interface, use `sudo apt remove avell-fan-storm570`. Os pacotes `avell-luz` e `avell-storm570-dkms` podem ser removidos separadamente. A remoção do DKMS só se reflete no módulo em memória após descarregamento ou novo boot.
+Para a compilação atual, o esperado é versão 48, parâmetro `Y` e driver de plataforma `platform_profile`. O pacote da interface não instala o serviço de controle legado, módulos TUXEDO ou regras de sessão. Para remover só a interface, use `sudo apt remove avell-fan-storm570`. Os pacotes `avell-luz` e `avell-storm570-dkms` podem ser removidos separadamente. A remoção do DKMS só se reflete no módulo em memória após descarregamento ou novo boot.
 
-### Testar só o DKMS V47 com a interface do clone
+### Testar só o DKMS V48 com a interface do clone
 
 Na raiz do clone, com o Avell Luz já instalado, gere e instale apenas o módulo.
 
 ```bash
 (cd storm570 && sh empacotamento/gerar-dkms.sh)
-(cd storm570/artefatos/pacotes && sha256sum -c avell-storm570-dkms_47-1+storm1_amd64.deb.sha256)
-sudo apt install ./storm570/artefatos/pacotes/avell-storm570-dkms_47-1+storm1_amd64.deb
+(cd storm570/artefatos/pacotes && sha256sum -c avell-storm570-dkms_48-1+storm1_amd64.deb.sha256)
+sudo apt install ./storm570/artefatos/pacotes/avell-storm570-dkms_48-1+storm1_amd64.deb
 dkms status -m avell-storm570
 modinfo -F version storm570_wmi
 modinfo -F signer storm570_wmi
 cat /sys/module/storm570_wmi/version
 ```
 
-O `modinfo` consulta a versão no disco. O sysfs mostra a versão em execução, que pode continuar em 46 até a recarga ou o próximo boot. Aguarde o fim de qualquer ensaio de ventoinhas antes de recarregar. Abra a interface atualizada do clone para reconhecer a V47.
+O `modinfo` consulta a versão no disco. O sysfs mostra a versão em execução, que pode continuar em uma versão anterior até a recarga ou o próximo boot. Aguarde o fim de qualquer ensaio de ventoinhas antes de recarregar. Abra a interface atualizada do clone para reconhecer a V48. O script de recarga da V47 é exclusivo daquela versão.
 
 ## Botão físico e painel Energia
 
@@ -112,15 +122,58 @@ avell-fan luz welcome salvar-usb teclado gaming --cor ff0000
 avell-fan luz welcome salvar-usb barra raindrop
 ```
 
-## Curvas temporárias no clone
+## Ventoinhas e curvas temporárias
 
-Os testes de bancada validaram duas curvas independentes, com 16 pontos por canal, em sessões temporárias. A prévia abaixo funciona sem escrita no controlador.
+Em **Ventoinhas**, o seletor de energia é o mesmo do **Monitor**. Ao trocar o perfil, o firmware ajusta a ventilação. Os cartões mostram temperatura e PWM solicitado. O gráfico abaixo dos cartões mostra uma proposta de curva. Abrir a aba, editar, salvar ou simular mantém a política atual do firmware.
+
+1. Selecione **CPU** ou **GPU**. Arraste um ponto verticalmente ou escolha o nível e digite a porcentagem. A linha tracejada indica o mínimo permitido. Cada nível respeita também os dois vizinhos.
+2. Para testar a edição no modelo inicial, ajuste T1 da CPU de 30% para 33% e T1 da GPU de 35% para 32%. Clique em **Simular**. A CLI valida as duas tabelas sem enviar comandos ao controlador. A simulação não prevê temperaturas ou RPM.
+3. **Salvar curva…** cria um JSON com os dois canais, sem substituir arquivos existentes. **Abrir…** lê uma tabela M4T1. **Restaurar padrão** atua no canal selecionado e **Desfazer** recupera os dois canais da última abertura ou gravação.
+
+O [modelo M4T1](../storm570/perfis-linux/M4T1-GPU30-T1-35.json) contém 16 níveis por canal. O gráfico mostra T0 a T10 com os limiares de subida. T0 cobre a faixa inicial. T10 solicita 100% a 85 °C na CPU e 81 °C na GPU. Os níveis reservados T11 a T15 permanecem em 100%. O editor preserva os limiares de subida e descida da tabela do EC 1.14.
+
+Para simular o mesmo ajuste pelo terminal no clone, execute
 
 ```bash
-./avell-fan curva aplicar storm570/perfis-linux/M4T1-GPU30-T1-35.json --piso-cpu 40 --minutos 1 --simular
+./avell-fan curva aplicar storm570/perfis-linux/M4T1-GPU30-T1-35.json --ponto-cpu T1=33 --ponto-gpu T1=32 --minutos 1 --simular
 ```
 
-A aplicação física exige acompanhamento em repouso, base compatível e autorização para a escrita. Sem `--simular`, o prazo de 1 a 5 minutos é controlado pelo módulo. A CLI verifica a base, acompanha a tentativa e verifica o retorno ao firmware. Consulte `./avell-fan curva estado` e use `./avell-fan curva automatico` para solicitar o retorno antecipado. Se o controlador recusar a base ou indicar recuperação pendente, interrompa o ensaio. O estado de energia do uso diário pode ser incompatível com o da bancada. Os registros ficam em `storm570/logs/linux/novos/`, fora do Git.
+### Diagnóstico sem escrita
+
+`./avell-fan curva diagnostico` lê os cinco seletores antes e depois do banco de 96 bytes. Descarta a amostra se os seletores ou a sessão mudarem entre leituras. Uma base compatível ainda está sujeita às proteções do módulo. Durante essa consulta, a leitura do banco pode ocupar o controlador por alguns segundos.
+
+Para observar trocas no painel, use `./avell-fan curva diagnostico --observar 300`. O observador consulta apenas os seletores e a sessão, espera dois segundos entre consultas e imprime mudanças com horário. Ele termina após o intervalo escolhido (máximo de 900 segundos) ou se a sessão sair de repouso. Deixe cada perfil estabilizar por dez segundos. A amostragem permite comparar estados estáveis, mas não determina a ordem das escritas do firmware.
+
+#### Sonda de entrada em Custom
+
+No clone, com a V47 carregada, execute uma consulta pontual sem sudo.
+
+```bash
+./avell-fan curva sonda-custom
+```
+
+A [sonda](../storm570/linux/stormctl.py) lê a tabela uma vez e compara os seletores com os estados Office e Custom das [três bases simuladas](#transação-de-custom-em-memória). No GX, só os seletores têm referência conhecida. Os estados Custom da bancada e da V47 são projeções do ensaio. A sonda também distingue a base do experimento antigo de alteração de flag (`00/60/00/04/80`) das condições de curva M4T1. Ela não aciona `fan_custom_probe`, não pede troca de perfil e não habilita a aplicação.
+
+A consulta exige repouso e descarta a amostra se detectar mudança de sessão, alimentação, identificação, registro de falha ou seletores entre as leituras. Confere as temperaturas antes e depois da tabela. Uma leitura pontual não detecta necessariamente mudanças transitórias entre amostras. O código de saída zero indica que a consulta foi concluída, sem autorizar escritas.
+
+Em 19 de dezembro de 2026, duas coletas na tomada em Desempenho confirmaram a V47 em `idle`, tentativa zero, `0740/078e=1a/fc` e 96 bytes zerados. A CPU ficou entre 53 e 54 °C e a GPU entre 42 e 43 °C.
+
+| Amostra | 0751 | 07c5 | 07c6 | 0741 | 0727 |
+| --- | --- | --- | --- | --- | --- |
+| V47 em Desempenho | `30` | `08` | `00` | `80` | `80` |
+| V40 em Desempenho, registro anterior | `30` | `20` | `00` | `04` | `80` |
+| V47 com apenas o par de modo projetado em memória | `00` | `08` | `00` | `80` | `c0` |
+| Base de curvas M4T1 | `00` | `20` | `00` | `00` ou `04` | `c0` |
+
+Mesmo com o par projetado, `07c5` e `0741` impedem a compatibilidade com a bancada. A comparação com a V40 mostra que o mesmo perfil de energia admite estados diferentes. A causa da diferença e a ordem de escrita do GX permanecem em investigação.
+
+### Aplicação supervisionada em bancada
+
+**Aplicar curva** fica desabilitado nos perfis nativos. O port validou sessões temporárias com a base personalizada de bancada. A interface não força a transição para essa base. A indicação `custom` sozinha é insuficiente. A CLI confere fase `idle`, `0751/07c5/07c6=00/20/00`, `0741=00` ou `04`, `0727=c0` e os 96 bytes zerados antes de solicitar autorização.
+
+A interface exige fonte conectada, leituras válidas de CPU e GPU abaixo de 75 °C e confirmação explícita. Mantenha o notebook em repouso e não suspenda durante o ensaio. A escrita usa `pkexec` na interface e `sudo` no terminal. O módulo controla o prazo de 1 a 5 minutos e inicia a restauração. A CLI confere o retorno ao firmware. Durante o ensaio, o painel mostra a última amostra da sessão. **Voltar ao automático** solicita a parada da tentativa identificada a partir da primeira medição ativa.
+
+Consulte `./avell-fan curva estado` e use `./avell-fan curva automatico` para solicitar o retorno antecipado pelo terminal. Se a base for recusada ou houver recuperação pendente, interrompa o ensaio. A interface e o pacote registram ensaios em `$XDG_STATE_HOME/avell-fan/curvas` (por padrão `~/.local/state/avell-fan/curvas`). A CLI do clone usa `storm570/logs/linux/novos/`, fora do Git.
 
 ## Fluidez da sessão Ubuntu (opcional)
 
@@ -155,6 +208,14 @@ Testes de 18 de dezembro de 2026 no NB004703 com EC 1.14, Ubuntu 26.04.1 amd64 e
 O LED, o Avell Fan e o painel do Ubuntu acompanharam as trocas. Após o uso do botão, o Ubuntu levou alguns segundos para refletir o modo do firmware em algumas amostras. A recuperação de escritas recusadas por ocupação foi exercitada em simulação. O teste de quatro threads e 4.000 acessos também usa travas simuladas em espaço de usuário.
 
 A V47 reconhece a combinação `08/00/80/80` dos registradores `07c5/07c6/0741/0727`. Ela foi observada na V46 após retomar de `s2idle` na tomada, durante um ciclo completo do botão em que apenas `0751` mudou (`30 → 20 → a0 → 30`). A combinação `00/00/00/80`, vista anteriormente, continua bloqueada para escrita. A origem do estado inicial `custom` com LED azul na V46 permanece em investigação.
+
+### Inicialização e seletores da V47
+
+Com a fonte conectada em 19/12/2026, as 108 amostras do boot mostraram `0751/07c5/07c6/0741/0727=30/00/00/00/80`. A primeira terminou antes da ativação de nvidia-powerd, UPower e power-profiles-daemon. Os horários de ativação foram confirmados separadamente pelo systemd. O Ubuntu indicou Desempenho.
+
+O par `07c5/0741` passou de `00/00` para `08/00` na janela da primeira suspensão na tomada. A nova base persistiu em ciclos do botão, troca da fonte e outras suspensões. Em 36 amostras na bateria, Balanceado → Economia → Balanceado mudou apenas `0751`. A V47 também registrou `08/80` em outro boot. A causa da subida de `0741[7]` permanece desconhecida.
+
+A V48 conserva as restrições de escrita da V47. Nos estados `00/00` e `08/00`, o botão pode mudar o modo pelo firmware mesmo quando o driver recusa um pedido do painel. Os testes do EC simulado cobrem a recusa da curva antes de escrever para `00/00`, `08/00`, `08/80` e `40/00` nos modos nativos.
 
 ### Suspensão e retomada
 
@@ -199,9 +260,49 @@ Em ambos os ciclos, o JSON exportado após a retomada foi idêntico ao perfil sa
 
 Após a retomada na bateria, a fonte foi reconectada com a sessão ativa. O firmware passou de Balanceado (`0751=20`) para Desempenho (`0751=30`), com LED roxo. O Ubuntu e o Avell Fan indicaram Desempenho nas verificações de 4 e 15 segundos. O processo da interface permaneceu ativo, os arquivos de estado do teclado e da barra não foram regravados e o Raindrop verde continuou sem interrupção visível.
 
+### Editor de ventoinhas
+
+Em 19 de dezembro de 2026, a interface do clone na V47 salvou T1 em 33% para CPU e 32% para GPU. Após restaurar os padrões de 30% e 35% separadamente, a abertura do JSON recuperou os dois ajustes. A comparação dos 32 níveis confirmou que apenas os dois valores de T1 mudaram. A simulação terminou sem solicitar senha. A sessão permaneceu em `idle`, tentativa zero.
+
+Na tomada em Desempenho, duas consultas completas mostraram `0751/07c5/07c6/0741/0727=30/08/00/80/80` e o banco zerado. Esse conjunto permite os perfis nativos da V47 e diverge da base de bancada em quatro seletores. O editor manteve a aplicação bloqueada.
+
+Pela aba **Ventoinhas**, o ciclo Desempenho → Balanceado → Economia → Desempenho produziu a sequência de LED roxo → azul → verde → roxo. O aplicativo registrou os três pedidos. Nas amostras estáveis, `0751` percorreu `30 → 20 → a0 → 30` e `07c5/07c6/0741/0727` permaneceram em `08/00/80/80`. No fim, o Ubuntu confirmou `performance`, o editor preservou T1 em 33% e 32%, a sessão continuou em repouso na tentativa zero e uma nova leitura confirmou os 96 bytes zerados. O observador leve não leu a tabela durante as trocas.
+
+## V48 em desenvolvimento
+
+O [ensaio de curvas com EC simulado](../storm570/tests/test-curvas.c) executa os manipuladores do módulo com memória e relógio simulados. A V47 já recusava os três estados nativos acima sem escrever. Em uma base diferente, quase compatível com M4T1, dois casos de teste chegaram a preparar e restaurar a tabela antes de recusar a ativação. Um tinha `0727=80` e o outro começava com CPU a 75 °C. O ensaio chamou o módulo diretamente, sem as verificações prévias da interface e da CLI.
+
+A V48 verifica as duas temperaturas e confere os cinco seletores após a leitura do banco e antes da primeira escrita dos perfis manuais. Mantém as verificações durante a ativação. Os dois casos anteriores, leituras térmicas nulas e uma troca de modo durante a leitura terminaram sem escritas no EC simulado. Com base válida e `0741` em `00` ou `04`, o teste conferiu a imagem de 96 bytes, término de um minuto, parada após a primeira medição, interrupção por temperatura e erro de transporte após habilitar o banco. O estado de controle voltou à base em todos esses cenários.
+
+A V48 não automatiza a passagem de um perfil nativo para Custom. Na sessão de referência do GX, o cliente enviou `IsCustomRun=true` em `LCHWOC/Control` e depois `OPERATING_CUSTOM_MODE` em `Fan/Control`. Para voltar a Economia, enviou `OPERATING_OFFICE_MODE` e depois `IsNormalRun=0`. O slot era 0 nos dois sentidos. O serviço informou M2T1 → M4T1 → M2T1, com mudanças também nos limites de potência informados para CPU e GPU.
+
+As 40 leituras do EC confirmaram `a0/20/04/01/80 → 00/20/04/01/c0 → a0/20/04/01/80` em `0751/07c5/07c6/0741/0727`. Esse Custom difere da base de bancada Linux em `07c6` e `0741`. Em três coletas com leituras individuais, as janelas de alteração de `0751` e `0727` se sobrepõem nas cinco transições sem boost. A ordem das mensagens do cliente não determina a ordem das escritas no EC. A aplicação de curvas continua condicionada às verificações da base de bancada.
+
+Na DSDT do NB004703, `INOU.ECRW` escreve um byte por chamada. O método `PMSC` dá prioridade a `CUME` (bit 6 de `0727`) ao classificar o perfil. Em simulação isolada, `0751/0727=a0/c0` foi classificado como Custom e `00/80` como Game. As duas ordens de mudança reproduzem as 796 leituras individuais das cinco transições limpas. A prioridade de leitura do AML não determina qual byte o GX escreve primeiro. O port mantém os perfis nativos separados da base de bancada.
+
+### Transação de Custom em memória
+
+Em 19 de dezembro de 2026, o [ensaio transacional](../storm570/tests/test-transacao-custom.c) simulou Economia → Custom → Economia. Para repetir, execute `make -C storm570 verificar` na raiz do clone. O [controlador simulado](../storm570/tests/ec-curvas.h) usa memória e relógio virtual. A transição entre modos existe apenas no teste. As operações de curva e restauração usam as funções da V48 compiladas em espaço de usuário.
+
+O teste parte de `0751/0727=a0/80` e chega a `00/c0`. Com `0727` primeiro, passa por `a0/c0` (Custom em PMSC). Com `0751` primeiro, passa por `00/80` (Game em PMSC). Na saída, desfaz as alterações em ordem inversa. Os dois caminhos completaram o ciclo nas três bases abaixo.
+
+| Base simulada | `07c5/07c6/0741` iniciais | Resultado com pedido de curva |
+| --- | --- | --- |
+| GX em Office | `20/04/01` | Recusou a curva e preservou o banco ativo. Os 96 bytes de teste têm valores artificiais de 1 a 96 para revelar sobrescritas. |
+| Linux de bancada | `20/00/04` | Após a entrada, aceitou T1 de CPU a 33% e GPU a 32% por 60 segundos virtuais. Restaurou o banco inicialmente zerado e os seletores antes de sair de Custom. |
+| V47 após retomada | `08/00/80` | Recusou a curva e preservou o banco zerado. |
+
+Para cada ordem, o ensaio injetou quatro falhas distintas em cada tentativa de escrita dos ciclos normais (4, 196 e 4 por base). Cobriu erro antes da escrita, erro após gravar, sucesso informado sem gravar e erro na leitura de confirmação. **Nos 1.632 casos isolados, toda a memória simulada voltou à imagem inicial.** Repetir a saída não produziu novas escritas.
+
+Os testes adicionais cobriram parada antecipada, temperatura de 75 °C, falha de leitura térmica e alterações externas. O modelo preservou as leituras dos sensores e suspendeu a recuperação ao detectar uma alteração externa nos seletores ou no banco. Em falhas persistentes com alterações pendentes, bloqueou outra entrada. Quando a falha atingiu a restauração da curva ativa, foi necessário recuperar primeiro o banco e só então desfazer a mudança de modo.
+
+O resultado demonstra a reversão nas condições simuladas. A ordem real do GX, os efeitos físicos e a resposta do firmware entre escritas continuam em aberto. A V47 permaneceu carregada durante o ensaio.
+
 ### Validações pendentes
 
-- Conferir a carga automática da V47 após uma inicialização completa, seguindo as verificações da [seção de pacotes](#pacotes-para-ubuntu-amd64). Verificar o perfil inicial antes de acionar o botão.
+- Conferir instalação, assinatura e funcionamento da V48 no notebook antes de considerá-la validada.
+- Validar a aplicação temporária e o retorno antecipado pela nova aba em bancada compatível.
+- Medir a inicialização da V48 e comparar a primeira leitura dos seletores com a V47 antes de acionar o botão.
 - Testar a instalação conjunta dos três pacotes da variante STORM no NB004703.
 - Verificar a interface original em um C62 físico. Os testes do C62 nesta revisão usam dados simulados.
 

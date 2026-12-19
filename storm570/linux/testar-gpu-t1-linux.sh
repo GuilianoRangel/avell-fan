@@ -2,9 +2,11 @@
 set -euo pipefail
 cd -- "$(dirname -- "$(realpath -- "$0")")"
 node=/sys/bus/wmi/devices/ABBC0F6F-8EA1-11D1-00A0-C90629100000
-sudo_cmd=(sudo)
-if [[ ${AVELL_SUDO_NAO_INTERATIVO:-0} == 1 ]]; then
-    sudo_cmd+=(-n)
+escritor=(sudo dd)
+if [[ ${AVELL_CURVA_GTK:-0} == 1 ]]; then
+    escritor=(/usr/bin/pkexec --disable-internal-agent /usr/bin/dd)
+elif [[ ${AVELL_SUDO_NAO_INTERATIVO:-0} == 1 ]]; then
+    escritor=(sudo -n dd)
 fi
 # Apenas o caminho de curvas temporárias. Não recarrega módulos.
 if [[ $# != 5 || $1 != --perfil-temporario || ! $2 =~ ^(nova|[0-9]+)$ ||
@@ -28,12 +30,15 @@ if [[ $controle_perfil != nova ]]; then
 else
     flock -n "$trava_ensaio" || { echo 'Outro ensaio está em execução.' >&2; exit 1; }
 fi
-[[ $(cat /sys/module/storm570_wmi/version) =~ ^4[67]$ && -r $node/fan_profile_state &&
+[[ $(cat /sys/module/storm570_wmi/version) =~ ^4[678]$ && -r $node/fan_profile_state &&
    -e $node/fan_session_stop && $(cat /sys/class/dmi/id/product_sku) == NB004703 &&
    $(cat /sys/class/dmi/id/ec_firmware_release) == 1.14 ]] || {
-    echo 'Requer STORM NB004703, EC 1.14 e módulo V46 ou V47.' >&2; exit 1
+    echo 'Requer STORM NB004703, EC 1.14 e módulo V46, V47 ou V48.' >&2; exit 1
 }
 pasta_logs=../logs/linux/novos
+if [[ ${AVELL_CURVA_GTK:-0} == 1 || $PWD == /usr/share/avell-fan/storm570/linux ]]; then
+    pasta_logs=${XDG_STATE_HOME:-"$HOME/.local/state"}/avell-fan/curvas
+fi
 mkdir -p "$pasta_logs"
 log=$(mktemp "$pasta_logs/fan-gpu-t1-linux-XXXXXXXX.log")
 echo "Log: $log"
@@ -52,7 +57,7 @@ run_trial() {
     # Each sysfs command fits in one block. A refused store must not be replayed.
     local -a bloco=(bs=4096 count=1 iflag=fullblock conv=nocreat,notrunc status=none)
     result=0
-    "${sudo_cmd[@]}" dd of="$node/fan_gpu_t1_test" "${bloco[@]}" <<<"$operation" || result=$?
+    "${escritor[@]}" of="$node/fan_gpu_t1_test" "${bloco[@]}" <<<"$operation" || result=$?
     printf 'Retorno\n'
     cat "$node/fan_control_state" "$node/fan_curve_phase" "$node/fan_curve_error"
     cat "$node/fan_m4t1_samples"

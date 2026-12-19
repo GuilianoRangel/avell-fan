@@ -2,6 +2,8 @@
 import errno
 import importlib.machinery
 import importlib.util
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from subprocess import CompletedProcess
 import tempfile
@@ -20,6 +22,7 @@ def load(name, path):
 
 core = load("core", "avell-fan")
 backend = load("backend", "storm570/backend.py")
+ctl = load("stormctl", "storm570/linux/stormctl.py")
 OCUPADO = CompletedProcess([], 1, stderr="GDBus.Error:...Code26: Error writing "
                            "'/sys/firmware/acpi/platform_profile': Dispositivo ou recurso está ocupado (26)")
 
@@ -49,6 +52,131 @@ class Storm(unittest.TestCase):
         p.write_text(value + "\n")
         return p
 
+    def test_diagnostico_curvas(self):
+        self.enterContext(patch.object(ctl, "WMI", self.root))
+        sessao = self.write("fan_session", "phase=idle attempt=0 checks=0 total=0")
+        nativo = "mode_0751=30 split_07c5=08 enable_07c6=00 profile_0741=80 flags_0727=80"
+        self.write("fan_profile_state", nativo)
+        # O observador deve funcionar sem consultar fan_control_state.
+        self.assertIn("0751, 07c5, 0741, 0727", ctl.diagnostico_curvas(completo=False))
+        base = "mode_0751=00 split_07c5=20 enable_07c6=00"
+        self.write("fan_profile_state", base + " profile_0741=04 flags_0727=c0")
+        self.assertIn("tabela não conferida", ctl.diagnostico_curvas(completo=False))
+        cabecalho = base + " direct_1804=40 direct_1809=41"
+        zeros = [f"{a:04x}:" + " 00" * 16 for a in range(0xf00, 0xf60, 16)]
+        self.write("fan_control_state", "\n".join([cabecalho, *zeros]))
+        self.assertIn("base M4T1 compatível", ctl.diagnostico_curvas())
+        ctl.conferir_banco_inativo([cabecalho, *zeros], "Base")
+        with patch.object(ctl, "ler_perfil_nativo", side_effect=[ctl.ler_perfil_nativo(), (nativo, {})]):
+            with self.assertRaises(BlockingIOError):
+                ctl.diagnostico_curvas()
+        zeros[-1] = zeros[-1][:-2] + "01"
+        self.write("fan_control_state", "\n".join([cabecalho, *zeros]))
+        self.assertIn("95/96 bytes zerados", ctl.diagnostico_curvas())
+        for linhas in ([cabecalho, *zeros], [cabecalho, *zeros[:-1]], [cabecalho, *reversed(zeros)]):
+            with self.assertRaises(ValueError):
+                ctl.conferir_banco_inativo(linhas, "Base")
+        sessao.write_text("phase=recovery attempt=1 checks=0 total=6")
+        with self.assertRaises(ValueError):
+            ctl.diagnostico_curvas()
+        self.run.assert_not_called()
+
+    def preparar_sonda(self):
+        self.enterContext(patch.object(ctl, "WMI", self.root))
+        self.enterContext(patch.object(ctl, "AC_ONLINE", self.root / "class/power_supply/AC0/online"))
+        self.enterContext(patch.object(ctl, "DMI", self.root / "class/dmi/id"))
+        (self.root / "driver").symlink_to(self.root / "storm570_wmi")
+        self.write("storm570_wmi/module/version", "47")
+        (self.root / "hwmon").symlink_to(self.root / "class/hwmon")
+        self.write("hwmon/hwmon9/temp1_label", "CPU")
+        self.write("hwmon/hwmon9/temp2_label", "GPU")
+        self.write("fan_session", "phase=idle attempt=0 checks=0 total=0")
+        self.write("fan_curve_phase", "idle")
+        self.write("fan_curve_error", "attempt=0 operation=none")
+        self.write("fan_capabilities", "model_0740=1a status_078e=fc bit6=1")
+
+    def seletores_sonda(self, valores, ultimo="00"):
+        modo, split, banco, perfil, flags = valores.split("/")
+        base = f"mode_0751={modo} split_07c5={split} enable_07c6={banco}"
+        self.write("fan_profile_state", f"{base} profile_0741={perfil} flags_0727={flags}")
+        linhas = [base + " direct_1804=38 direct_1809=38"]
+        linhas.extend(f"{a:04x}:" + " 00" * 16 for a in range(0xf00, 0xf60, 16))
+        linhas[-1] = linhas[-1][:-2] + ultimo
+        self.write("fan_control_state", "\n".join(linhas))
+
+    def executar_sonda(self):
+        abrir = Path.open
+        def somente_leitura(path, mode="r", *args, **kwargs):
+            self.assertEqual(mode, "r")
+            self.assertTrue(path.resolve().is_relative_to(self.root))
+            self.assertNotEqual(path.name, "fan_custom_probe")
+            return abrir(path, mode, *args, **kwargs)
+
+        with (patch.object(Path, "open", somente_leitura),
+              patch.object(ctl.sys, "argv", ["stormctl", "perfil", "sonda-custom"]),
+              redirect_stdout(StringIO()) as saida):
+            ctl.main()
+        self.run.assert_not_called()
+        return saida.getvalue()
+
+    def test_sonda_custom_bases(self):
+        self.preparar_sonda()
+        for nome, trio in (("GX", "20/04/01"), ("Linux de bancada", "20/00/04"),
+                           ("V47 após retomada", "08/00/80")):
+            for fase, inicio, fim in (("Office", "a0", "80"), ("Custom", "00", "c0")):
+                alvo = f"{inicio}/{trio}/{fim}"
+                self.seletores_sonda(alvo, "fe" if nome == "GX" else "00")
+                texto = self.executar_sonda()
+                self.assertIn(f"{nome} · {fase} {alvo} · coincide", texto)
+                self.assertEqual(texto.count("· coincide"), 1)
+                self.assertEqual("Curvas M4T1 · pré-condições observadas" in texto,
+                                 alvo == "00/20/00/04/c0")
+        self.seletores_sonda("30/08/00/80/80")
+        texto = self.executar_sonda()
+        self.assertIn("V47 após retomada · Office a0/08/00/80/80 · diverge em 0751\n", texto)
+        self.assertIn("divergências restantes para M4T1 · 07c5, 0741", texto)
+        self.assertNotIn("pré-condições observadas", texto)
+        self.seletores_sonda("00/60/00/04/80")
+        self.assertIn("Ensaio de flag 00/60/00/04/80 · pré-condições observadas", self.executar_sonda())
+
+    def test_sonda_custom_guardas(self):
+        self.preparar_sonda()
+        self.seletores_sonda("00/20/00/04/c0", "01")
+        self.assertIn("diverge em 0f00–0f5f", self.executar_sonda())
+        self.seletores_sonda("00/20/00/04/c0")
+        for campo, valor in (("hwmon/hwmon9/temp1_input", "75000"), ("hwmon/hwmon9/temp2_input", "0"),
+                             ("class/power_supply/AC0/online", "0"), ("fan_curve_error", "attempt=1 operation=guard"),
+                             ("fan_capabilities", "model_0740=1a status_078e=bc bit6=0")):
+            original = (self.root / campo).read_text().strip()
+            self.write(campo, valor)
+            self.assertNotIn("pré-condições observadas", self.executar_sonda())
+            self.write(campo, original)
+        with patch.object(ctl, "contexto_custom", side_effect=[ctl.contexto_custom(), ()]):
+            with self.assertRaises(BlockingIOError):
+                self.executar_sonda()
+        self.write("fan_curve_phase", "recovery")
+        with patch.object(ctl, "ler_perfil_nativo", side_effect=AssertionError("EC ocupado")):
+            with self.assertRaises(ValueError):
+                self.executar_sonda()
+
+    def test_sessao_curvas(self):
+        path = "bus/wmi/devices/ABBC0F6F-8EA1-11D1-00A0-C90629100000/fan_session"
+        self.write(path, "phase=idle attempt=1 checks=6 total=6")
+        self.assertEqual(backend.estado_painel(backend.sessao_curva()), backend.estado())
+        self.write(path, "phase=active attempt=2 checks=1 total=6 cpu_temp=53 gpu_temp=44 cpu_duty=60 gpu_duty=70")
+        with patch.object(backend, "estado", side_effect=AssertionError("EC ocupado")):
+            sessao = backend.sessao_curva()
+            self.assertEqual(backend.estado_painel(sessao), dict(
+                temp_cpu=53, temp_gpu=44, fan1_pct=30, fan2_pct=35, perfil="custom", tomada=True))
+            for alteracao in (dict(phase="restoring"), dict(checks="0"), dict(gpu_duty="201")):
+                self.assertIsNone(backend.estado_painel(dict(sessao, **alteracao)))
+        for campos in ("phase=active", "phase=active attempt=1 checks=7 total=6",
+                       "phase=invalid attempt=1 checks=0 total=0"):
+            self.write(path, campos)
+            with self.assertRaises(ValueError):
+                backend.sessao_curva()
+        self.run.assert_not_called()
+
     def test_c62(self):
         with patch.object(core, "_ler", return_value="C62 LIV"):
             self.assertIsNone(core.detectar_storm())
@@ -74,12 +202,12 @@ class Storm(unittest.TestCase):
         self.run.assert_not_called()
 
     def test_versao_do_modulo_carregado(self):
-        for numero in ("46", "47"):
+        for numero in ("46", "47", "48"):
             self.write("module/storm570_wmi/version", numero)
             with patch("builtins.print") as saida:
                 backend.main(["status"])
                 saida.assert_any_call(f"STORM 570 TI · NB004703 · EC 1.14 · storm570_wmi V{numero}")
-        for numero in ("45", "48", "47-rc1"):
+        for numero in ("45", "49", "47-rc1"):
             self.write("module/storm570_wmi/version", numero)
             with self.assertRaises(ValueError):
                 backend.estado()

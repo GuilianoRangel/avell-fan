@@ -19,6 +19,7 @@ import time
 
 DMI = Path("/sys/class/dmi/id")
 WMI = Path("/sys/bus/wmi/devices/ABBC0F6F-8EA1-11D1-00A0-C90629100000")
+AC_ONLINE = Path("/sys/class/power_supply/AC0/online")
 HID_ID = "0003:0000048D:0000600B"
 BARRA_HID_ID = "0003:0000048D:00007001"
 BARRA_DESCRIPTOR = bytes.fromhex("0603ff0902a101150026ff0075089540092081020921910209229508b102c0")
@@ -645,18 +646,29 @@ def summarize_fan_log(path):
         print(f"  CPU: {min(temperatures):g} a {max(temperatures):g} °C")
 
 
-def conferir_banco_inativo(linhas, secao):
+def ler_banco(linhas, secao):
     cabecalho = linhas[0] if linhas else ""
     seletores = re.fullmatch(
         r"mode_0751=([0-9a-f]{2}) split_07c5=([0-9a-f]{2}) enable_07c6=([0-9a-f]{2}) "
         r"direct_1804=[0-9a-f]{2} direct_1809=[0-9a-f]{2}", cabecalho)
     if not seletores:
         raise ValueError(f"{secao}: leitura dos seletores incompleta.")
-    if seletores.groups() != ("00", "20", "00"):
-        raise ValueError(f"{secao}: 0751/07c5/07c6 em {'/'.join(seletores.groups())}. "
+    if len(linhas) != 7:
+        raise ValueError(f"{secao}: imagem de 96 bytes incompleta.")
+    banco = bytearray()
+    for addr, linha in zip(range(0xf00, 0xf60, 16), linhas[1:]):
+        if not re.fullmatch(f"{addr:04x}:" + r"( [0-9a-f]{2}){16}", linha):
+            raise ValueError(f"{secao}: linha inválida em {addr:04x}.")
+        banco.extend(bytes.fromhex(linha[5:]))
+    return seletores.groups(), banco
+
+
+def conferir_banco_inativo(linhas, secao):
+    seletores, banco = ler_banco(linhas, secao)
+    if seletores != ("00", "20", "00"):
+        raise ValueError(f"{secao}: 0751/07c5/07c6 em {'/'.join(seletores)}. "
                          "A bancada de duas curvas requer 00/20/00.")
-    esperado = [f"{addr:04x}:" + " 00" * 16 for addr in range(0xf00, 0xf60, 16)]
-    if linhas[1:] != esperado:
+    if any(banco):
         raise ValueError(f"{secao}: imagem de 96 bytes incompleta ou diferente de zero.")
 
 
@@ -685,11 +697,18 @@ def ler_perfil_nativo():
     return linha, registro.groupdict()
 
 
+BASE_M4T1 = {"modo": ("00",), "split": ("20",), "banco": ("00",),
+             "perfil": ("00", "04"), "flags": ("c0",)}
+
+
+def divergencias_base(campos):
+    return [k for k, aceitos in BASE_M4T1.items() if campos[k] not in aceitos]
+
+
 def conferir_perfil_bancada(perfil_de_retorno=None):
     linha, campos = ler_perfil_nativo()
     print(linha, flush=True)
-    if ((campos["modo"], campos["split"], campos["banco"]) != ("00", "20", "00") or
-            campos["perfil"] not in ("00", "04") or campos["flags"] != "c0"):
+    if divergencias_base(campos):
         raise ValueError("A bancada requer 0751/07c5/07c6=00/20/00, 0741=00 ou 04 e 0727=c0.")
     if perfil_de_retorno is not None and campos["perfil"] != perfil_de_retorno:
         raise ValueError(f"O EC devolveu 0741={campos['perfil']}. O perfil de entrada era {perfil_de_retorno}.")
@@ -697,6 +716,161 @@ def conferir_perfil_bancada(perfil_de_retorno=None):
 
 def ler_sessao():
     return dict(item.split("=") for item in (WMI / "fan_session").read_text().split())
+
+
+REGISTROS = dict(modo="0751", split="07c5", banco="07c6", perfil="0741", flags="0727")
+
+
+def amostra_curvas(*, completo):
+    """O monitor leve não toma a trava do EC por uma leitura de 96 bytes."""
+    sessao = ler_sessao()
+    if sessao.get("phase") != "idle" or not sessao.get("attempt", "").isdecimal():
+        raise ValueError("A coleta de seletores exige uma sessão em repouso.")
+    if (not all(sessao.get(k, "").isdecimal() for k in ("checks", "total"))
+            or int(sessao["checks"]) > int(sessao["total"])):
+        raise ValueError("Contadores da sessão inválidos.")
+    linha, campos = ler_perfil_nativo()
+    banco = None
+    if completo:
+        linhas = (WMI / "fan_control_state").read_text().splitlines()
+        seletores, banco = ler_banco(linhas, "Diagnóstico")
+        if ler_perfil_nativo()[0] != linha or seletores != (campos["modo"], campos["split"], campos["banco"]):
+            raise BlockingIOError(errno.EAGAIN, "Seletores mudaram durante a leitura.")
+    if ler_sessao() != sessao:
+        raise BlockingIOError(errno.EAGAIN, "Sessão mudou durante a leitura.")
+    return sessao, linha, campos, banco
+
+
+def diagnostico_curvas(*, completo=True):
+    sessao, linha, campos, banco = amostra_curvas(completo=completo)
+    diferencas = [REGISTROS[k] for k in divergencias_base(campos)]
+    resumo = f"{linha} · tentativa {sessao['attempt']}"
+    if completo:
+        resumo += f" · {banco.count(0)}/96 bytes zerados"
+        if any(banco):
+            diferencas.append("0f00–0f5f")
+    if diferencas:
+        return resumo + " · divergências M4T1 em " + ", ".join(diferencas)
+    return resumo + (" · base M4T1 compatível" if completo else " · seletores M4T1, tabela não conferida")
+
+
+# Mesmas bases de tests/test-transacao-custom.c. O conteúdo do banco GX
+# é desconhecido. Os bytes sentinela do ensaio nunca são uma referência física.
+BASES_CUSTOM = {
+    "GX": ("20", "04", "01"),
+    "Linux de bancada": ("20", "00", "04"),
+    "V47 após retomada": ("08", "00", "80"),
+}
+
+
+def contexto_custom():
+    if (WMI / "driver").resolve().name != "storm570_wmi":
+        raise ValueError("Vínculo WMI inesperado.")
+    versao = (WMI / "driver/module/version").read_text().strip()
+    if versao not in ("47", "48"):
+        raise ValueError("A comparação requer a V47 ou V48.")
+    if (WMI / "fan_curve_phase").read_text().strip() != "idle":
+        raise ValueError("A comparação requer a fase idle.")
+    fonte = AC_ONLINE.read_text().strip()
+    capacidades = (WMI / "fan_capabilities").read_text().strip()
+    erro = (WMI / "fan_curve_error").read_text().strip()
+    if fonte not in ("0", "1") or not re.fullmatch(
+            r"model_0740=[0-9a-f]{2} status_078e=[0-9a-f]{2} bit6=[01]", capacidades):
+        raise ValueError("Alimentação ou identificação do EC inválida.")
+    if not re.fullmatch(r"attempt=[0-9]+ operation=\S+(?: .*)?", erro):
+        raise ValueError("Registro de tentativas incompleto.")
+    return versao, fonte, capacidades, erro
+
+
+def temperaturas_custom(sensor):
+    return tuple(int((sensor / f"temp{i}_input").read_text()) for i in (1, 2))
+
+
+def comparar_custom(campos, banco):
+    atual = tuple(campos[k] for k in REGISTROS)
+    for nome, (split, enable, perfil) in BASES_CUSTOM.items():
+        for fase, modo, flags in (("Office", "a0", "80"), ("Custom", "00", "c0")):
+            alvo = (modo, split, enable, perfil, flags)
+            dif = [addr for addr, a, b in zip(REGISTROS.values(), atual, alvo) if a != b]
+            if enable == "00" and any(banco):
+                dif.append("0f00–0f5f")
+            resultado = "diverge em " + ", ".join(dif) if dif else "coincide"
+            if enable == "04":
+                resultado += " (só seletores, tabela GX desconhecida)"
+            yield f"{nome} · {fase} {'/'.join(alvo)} · {resultado}"
+
+
+def sonda_custom():
+    """Leitura pontual. O atributo fan_custom_probe contém um experimento de escrita."""
+    contexto = contexto_custom()
+    versao, fonte, capacidades, erro = contexto
+    sensor = sensor_hwmon()
+    antes = temperaturas_custom(sensor)
+    sessao, linha, campos, banco = amostra_curvas(completo=True)
+    depois = temperaturas_custom(sensor)
+    if contexto_custom() != contexto or ler_sessao() != sessao or ler_perfil_nativo()[0] != linha:
+        raise BlockingIOError(errno.EAGAIN, "Contexto mudou durante a coleta. Amostra descartada.")
+
+    bloqueios = []
+    if capacidades != "model_0740=1a status_078e=fc bit6=1":
+        bloqueios.append("identificação esperada 0740/078e=1a/fc")
+    if fonte != "1":
+        bloqueios.append("sem fonte conectada")
+    if not all(0 < t < 75000 for t in antes + depois):
+        bloqueios.append("temperatura inválida ou a partir de 75 °C")
+    if not re.fullmatch(r"attempt=[0-9]+ operation=none", erro):
+        bloqueios.append("falha registrada no módulo")
+
+    def graus(par):
+        return "/".join(f"{t / 1000:g}" for t in par)
+
+    print(f"V{versao} · {'tomada' if fonte == '1' else 'bateria'} · idle · sessão {sessao['attempt']} · {erro}")
+    print(f"{capacidades} · CPU/GPU {graus(antes)} → {graus(depois)} °C")
+    print(f"{linha} · {banco.count(0)}/96 bytes zerados")
+    print("Referências em " + "/".join(REGISTROS.values()))
+    for comparacao in comparar_custom(campos, banco):
+        print(comparacao)
+    projetado = dict(campos, modo="00", flags="c0")
+    restantes = [REGISTROS[k] for k in divergencias_base(projetado)]
+    if any(banco):
+        restantes.append("0f00–0f5f")
+    print("Hipótese 0751/0727=00/c0 · divergências restantes para M4T1 · "
+          + (", ".join(restantes) or "nenhuma nos seletores e no banco"))
+    print("Restrições adicionais · " + (", ".join(bloqueios) or "nenhuma detectada"))
+    # A base do antigo ensaio de flag é distinta da base para curvas M4T1.
+    flag = tuple(campos[k] for k in REGISTROS) == ("00", "60", "00", "04", "80")
+    for nome, coincide in (("Ensaio de flag 00/60/00/04/80", flag),
+                           ("Curvas M4T1", not divergencias_base(campos))):
+        print(f"{nome} · " + ("pré-condições observadas" if coincide and not any(banco) and not bloqueios
+                             else "pré-condições ausentes"))
+    print("Somente leitura. A transição física para Custom continua sem validação.")
+
+
+def observar_curvas(segundos):
+    if not 0 <= segundos <= 900:
+        raise ValueError("Use de 0 a 900 segundos.")
+    fim = time.monotonic() + segundos
+    anterior = None
+    leituras = disputas = 0
+    while True:
+        try:
+            resumo = diagnostico_curvas(completo=not segundos)
+            leituras += 1
+            if resumo != anterior:
+                print(datetime.now().astimezone().isoformat(timespec="seconds"), resumo, flush=True)
+                anterior = resumo
+        except OSError as exc:
+            if not segundos or (not isinstance(exc, BlockingIOError) and exc.errno not in (errno.EBUSY, errno.EAGAIN)):
+                raise
+            disputas += 1
+            anterior = None
+        if time.monotonic() >= fim:
+            break
+        time.sleep(min(2, max(0, fim - time.monotonic())))
+    if not leituras:
+        raise ValueError("Nenhuma leitura estável durante a coleta.")
+    if segundos:
+        print(f"Leituras estáveis: {leituras} · ocupações ou transições: {disputas}")
 
 
 def verificar_retorno(tentativa=None, *, exigir_parada=False):
@@ -1010,8 +1184,11 @@ def voltar_ao_firmware(tentativa=None, *, exigir_ativa=False, aguardar_inicio=Tr
     if sessao["phase"] != "active" or not 0 < int(sessao["checks"]) < int(sessao["total"]):
         raise ValueError(f"Tentativa {tentativa} em {sessao['phase']} · {sessao['checks']}/{sessao['total']}. "
                          "A parada antecipada está disponível a partir da primeira medição ativa.")
-    sudo = ["sudo", "-n"] if os.environ.get("AVELL_SUDO_NAO_INTERATIVO") == "1" else ["sudo"]
-    pedido = subprocess.run([*sudo, "dd", f"of={WMI / 'fan_session_stop'}", "bs=4096", "count=1",
+    if os.environ.get("AVELL_CURVA_GTK") == "1":
+        escritor = ["/usr/bin/pkexec", "--disable-internal-agent", "/usr/bin/dd"]
+    else:
+        escritor = ["sudo", "-n", "dd"] if os.environ.get("AVELL_SUDO_NAO_INTERATIVO") == "1" else ["sudo", "dd"]
+    pedido = subprocess.run([*escritor, f"of={WMI / 'fan_session_stop'}", "bs=4096", "count=1",
                              "iflag=fullblock", "conv=nocreat,notrunc", "status=none"],
                             input=tentativa + "\n", text=True)
     if pedido.returncode:
@@ -1059,6 +1236,10 @@ def adicionar_comandos_bancada(commands):
     controle = commands.add_parser("perfil", help="controla perfis temporários de ventoinhas em porcentagem")
     acoes = controle.add_subparsers(dest="acao_perfil", required=True)
     acoes.add_parser("estado", help="consulta a fase do driver, a tentativa e as últimas medições")
+    acoes.add_parser("sonda-custom", help="compara as três bases de entrada e saída de Custom, somente leitura")
+    diagnostico = acoes.add_parser("diagnostico", help="compara seletores e tabela com a base M4T1, sem escrita")
+    diagnostico.add_argument("--observar", type=int, default=0, metavar="SEGUNDOS",
+                             help="acompanha só os seletores por até 900 segundos, sem ler a tabela")
     automatico = acoes.add_parser("automatico", help="devolve as curvas ao firmware e confere o retorno")
     automatico.add_argument("--tentativa", help="aceita apenas o identificador informado")
     aplicar = acoes.add_parser("aplicar", help="aplica as duas curvas até o fim do prazo")
@@ -1225,6 +1406,10 @@ def main(*, ajudante=False, iluminacao=False):
     if args.command == "perfil":
         if args.acao_perfil == "aplicar":
             aplicar_perfil(args)
+        elif args.acao_perfil == "diagnostico":
+            observar_curvas(args.observar)
+        elif args.acao_perfil == "sonda-custom":
+            sonda_custom()
         elif args.acao_perfil == "automatico":
             voltar_ao_firmware(args.tentativa)
         else:
