@@ -28,7 +28,7 @@ Com Git, Make, dpkg-dev e os cabeçalhos correspondentes ao kernel, gere os trê
 ./packaging/build-storm570.sh
 cd dist/storm570
 sha256sum -c SHA256SUMS
-sudo apt install ./avell-storm570-dkms_47-1+storm1_amd64.deb ./avell-luz_0.2.0-1+storm1_amd64.deb ./avell-fan-storm570_1.1+storm2_amd64.deb
+sudo apt install ./avell-storm570-dkms_47-1+storm1_amd64.deb ./avell-luz_0.2.0-1+storm1_amd64.deb ./avell-fan-storm570_1.1+storm3_amd64.deb
 ```
 
 Revise a transação do APT. Em uma instalação com o pacote genérico anterior, o APT propõe removê-lo e substituir sua interface pela variante STORM. O pacote `python3-gi-cairo` é necessário para desenhar o gráfico. O DKMS compila o módulo para a máquina de destino. Com Secure Boot, confirme a assinatura e o cadastro da chave antes de depender da carga no próximo boot. A instalação não substitui o módulo já carregado. Após inicializar, confira o vínculo antes de testar os controles.
@@ -82,7 +82,17 @@ Se a ocupação persistir ou ocorrer outro erro de leitura, o painel exibe **WMI
 
 ## Teclado, barra e iluminação de partida
 
-A aba **Iluminação** abre o [Avell Luz](../storm570/linux/avell-luz-gui.py) em processo próprio, mantendo GTK 3 e GTK 4 separados. O pacote fornece os comandos de sessão via polkit, o perfil de exemplo e as unidades de retomada após suspensão. A política distingue a sessão local ativa da gravação de partida, que requer autorização administrativa.
+A aba **Iluminação** do [Avell Fan](../storm570/iluminacao.py) controla o teclado e a barra na própria janela GTK 3. Ela usa a CLI instalada do Avell Luz e a política polkit existente. O [aplicativo GTK 4 independente](../storm570/linux/avell-luz-gui.py) continua disponível. Ao abrir a aba ou clicar em **Atualizar**, a interface consulta a última configuração aplicada pelo Avell Luz nesta sessão, sem enviar cores. Se ainda não houver configuração salva, a interface identifica os valores sugeridos.
+
+- **Teclado virtual · ABNT2** permite selecionar várias das 102 teclas. Clique nas teclas, depois em uma cor ou em **Outra cor**. A faixa inferior indica a cor configurada. O contorno laranja indica a seleção. Após pintar, a seleção é desfeita para formar outro grupo. **Limpar seleção** desmarca as teclas. **Apagar selecionadas** atribui preto apenas a elas.
+- **Teclado inteiro** e **WASD e setas** substituem a composição do teclado ao escolher uma cor. No segundo modo, as demais teclas ficam apagadas. O brilho é global para o teclado.
+- **Barra de luz** tem cor, brilho, efeito e velocidade próprios. A velocidade fica indisponível para Single. Alterar só o teclado preserva a animação da barra. Cada interruptor apaga ou restaura o respectivo dispositivo.
+- Em **Perfis de iluminação**, escolha teclado, barra ou ambos antes de abrir ou salvar um JSON. Abrir um perfil aplica a configuração selecionada. Para editar uma composição feita em outro aplicativo, use **Atualizar** antes de começar.
+- **Ao ligar…** grava separadamente o padrão permanente de um dispositivo. Requer seleção explícita, confirmação e autorização administrativa. Os ajustes da sessão não alteram esse padrão.
+
+Para testar pelo clone, use `./avell-fan-gui` sem sudo. Salve um perfil antes de testar. Na aba virtual, marque Esc, Ç e 5 do bloco numérico e escolha verde. Verifique se as outras teclas mantêm as cores e se a animação da barra continua. Para reverter, abra o perfil salvo com o destino **Teclado**.
+
+Os comandos de iluminação também continuam disponíveis no terminal.
 
 ```bash
 avell-fan luz rgb 000000 15 --listar-teclas
@@ -126,7 +136,7 @@ xvfb-run -a python3 tests/gui_storm570.py
 make -C storm570/driver
 ```
 
-Os testes offline cobrem o EC simulado, restrições de energia, leitura de sensores e transporte HID simulado. O teste GTK exercita os dois modelos com dados simulados, incluindo a recuperação após falhas de leitura no STORM. A compilação usa os cabeçalhos do kernel local e não carrega o módulo.
+Os testes offline cobrem o EC simulado, restrições de energia, leitura de sensores e transporte HID simulado. O teste GTK exercita os dois modelos com dados simulados, incluindo o mapa ABNT2, perfis parciais e a recuperação após falhas no STORM. A compilação usa os cabeçalhos do kernel local e não carrega o módulo.
 
 ## Resultados da V47
 
@@ -169,6 +179,25 @@ powerprofilesctl get
 grep . /sys/power/suspend_stats/{success,fail,failed_freeze}
 journalctl -b -u storm570-retomar@teclado.service -u storm570-retomar@barra.service --since "5 minutes ago"
 ```
+
+### Iluminação integrada e retomada do perfil multicolorido
+
+Em 18 e 19 de dezembro de 2026, a aba **Iluminação** foi testada diretamente no clone com a V47 e o Avell Luz já instalado. As alterações de sessão funcionaram sem solicitar senha. O teste GTK simulou a confirmação e o cancelamento das quatro opções de **Ao ligar…**, sem gravar no controlador.
+
+O perfil de referência usou brilho 50/50, fundo apagado e 17 teclas acesas. WASD e as quatro setas ficaram em vermelho, Esc, Ç e 5 numérico em verde, F1 a F3 em ciano e J, K e L em laranja. A barra usou Raindrop verde (`#00FF00`), brilho 75% e velocidade 3/4.
+
+| Ensaio na interface | Resultado observado |
+| --- | --- |
+| Teclado virtual ABNT2 | **Limpar seleção** desmarcou as teclas. **Apagar selecionadas** apagou J, K, L e Ç. **Outra cor** aplicou dourado (`#FFD700`) ao Espaço e aos dois Enter. A restauração recuperou as 17 teclas. |
+| Modos rápidos | O teclado inteiro ficou azul. Em seguida, apenas WASD e as setas ficaram em vermelho. A animação da barra continuou. |
+| Barra | Single, Breathing, Impact e Raindrop funcionaram em verde. A troca de abas e **Atualizar** preservaram o Impact. O ajuste de brilho e velocidade do Breathing foi conferido visualmente. |
+| Perfis JSON | A aplicação seletiva preservou o outro dispositivo. Após desligar os dois interruptores, aplicar o perfil completo religou ambos e recuperou a composição original. |
+
+Dois ciclos adicionais de `s2idle` validaram esse perfil. Na tomada, o notebook retomou em Desempenho com LED roxo. Na bateria, retomou em Balanceado com LED azul e a opção Desempenho desabilitada. O firmware e o Ubuntu indicaram o mesmo perfil nas duas leituras após cada retomada. O Avell Fan manteve o mesmo processo, os dois serviços de iluminação concluíram com sucesso e os contadores de falhas permaneceram inalterados.
+
+Em ambos os ciclos, o JSON exportado após a retomada foi idêntico ao perfil salvo. A exportação consulta o estado da sessão. A conferência visual confirmou as cores no teclado e a animação na barra. Esses ciclos usaram os serviços de retomada já instalados no notebook.
+
+Após a retomada na bateria, a fonte foi reconectada com a sessão ativa. O firmware passou de Balanceado (`0751=20`) para Desempenho (`0751=30`), com LED roxo. O Ubuntu e o Avell Fan indicaram Desempenho nas verificações de 4 e 15 segundos. O processo da interface permaneceu ativo, os arquivos de estado do teclado e da barra não foram regravados e o Raindrop verde continuou sem interrupção visível.
 
 ### Validações pendentes
 

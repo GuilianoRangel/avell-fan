@@ -1,8 +1,196 @@
 """Simula os dois modelos em GTK3, sem alterar o hardware."""
+from contextlib import ExitStack
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import time
 from unittest.mock import patch
 import subprocess
 import sys
 from test_storm570 import load
+
+
+def testar_partida(gui, painel, aguardar):
+    """Exercita o diálogo real sem executar a CLI nem gravar o controlador."""
+    gtk = gui.Gtk
+    aceitar = gtk.ResponseType.ACCEPT
+    opcoes = [
+        ("Teclado · WASD e setas em vermelho", ("teclado", "gaming", "--cor", "ff0000")),
+        ("Teclado · WASD e setas em azul", ("teclado", "gaming", "--cor", "0000ff")),
+        ("Barra · Raindrop azul", ("barra", "raindrop")),
+        ("Barra · Breathing azul", ("barra", "breathing")),
+    ]
+
+    def responder(dialogo):
+        gravar = dialogo.get_widget_for_response(aceitar)
+        lista = next(c for c in dialogo.get_content_area().get_children()
+                     if isinstance(c, gtk.ComboBoxText))
+        assert lista.get_active() == -1 and not gravar.get_sensitive()
+        lista.set_active(indice)
+        assert lista.get_active_text() == titulo and gravar.get_sensitive()
+        return resposta
+
+    # O GTK usa -1 quando não há seleção. Mesmo uma confirmação programática
+    # nessa situação não pode escolher a última opção da lista.
+    with patch.object(gui.LUZ, "executar") as cli, patch.object(gtk.Dialog, "run", return_value=aceitar):
+        painel.partida()
+        aguardar()
+        cli.assert_not_called()
+
+    with patch.object(gui.LUZ, "executar") as cli, patch.object(gtk.Dialog, "run", responder):
+        for indice, (titulo, argumentos) in enumerate(opcoes):
+            for resposta in (gtk.ResponseType.CANCEL, aceitar):
+                cli.reset_mock()
+                painel.partida()
+                aguardar()
+                if resposta == aceitar:
+                    cli.assert_called_once_with("welcome", "salvar-usb", *argumentos, "--aplicar")
+                else:
+                    cli.assert_not_called()
+
+
+def testar_iluminacao(gui, w):
+    stormctl = load("stormctl", "storm570/linux/stormctl.py")
+    modulo = gui.LUZ
+    painel = w.iluminacao
+    posicoes = set()
+    for nome, _, x, y, largura, altura in modulo.layout():
+        for i in range(x, x + largura):
+            for j in range(y, y + altura):
+                assert (i, j) not in posicoes and i < 40 and j < 7, nome
+                posicoes.add((i, j))
+    assert set(painel.teclas) == set(stormctl.KEY_POSITIONS)
+    assert len(painel.teclas) == len(list(modulo.layout())) == 102
+
+    def aguardar():
+        prazo = time.monotonic() + 4
+        while painel.ocupado or painel.pendentes:
+            assert time.monotonic() < prazo, "Tempo excedido na interface"
+            gui.GLib.MainContext.default().iteration(False)
+            time.sleep(0.005)
+
+    exemplo = Path(stormctl.__file__).parents[1] / "perfis-iluminacao/wasd-vermelho-raindrop.json"
+    estados = json.loads(exemplo.read_text())["dispositivos"]
+    envios = []
+
+    def cli(*args):
+        assert args[0] == "perfil-luz"
+        destino = args[-1] if "--dispositivo" in args else None
+        arquivo = Path(args[2])
+        if args[1] == "salvar":
+            dados = {destino: estados[destino]} if destino else estados
+            arquivo.write_text(json.dumps({"versao": 1, "dispositivos": dados}))
+        else:
+            dados = stormctl.validar_perfil_luz(json.loads(arquivo.read_text()))
+            if destino:
+                dados = {destino: dados[destino]}
+            envios.append(dados)
+            estados.update(dados)
+
+    with patch.object(modulo, "executar", side_effect=cli):
+        painel.carregar()
+        aguardar()
+        assert painel.grupo == "wasd" and not envios
+        painel.grupos["virtual"].set_active(True)
+        assert not painel.cores_teclado.get_sensitive()
+        for n in ("esc", "ç", "num5"):
+            painel.teclas[n].clicked()
+        assert set(painel.selecao()) == {"esc", "ç", "num5"} and not painel.pendentes
+        painel.paletas["teclado"]["00ff00"].clicked()
+        aguardar()
+        assert list(envios[-1]) == ["teclado"] and not painel.selecao()
+        keys = estados["teclado"]["keys"]
+        assert all(keys[k] == "ff0000" for k in modulo.WASD)
+        assert all(keys[k] == "00ff00" for k in ("esc", "ç", "num5"))
+        painel.teclas["ç"].clicked()
+        painel.apagar.clicked()
+        aguardar()
+        keys = estados["teclado"]["keys"]
+        assert keys["ç"] == "000000" and keys["num5"] == "00ff00"
+        painel.efeitos["breathing"].set_active(True)
+        painel.paletas["barra"]["00ff00"].clicked()
+        for valor in range(70, 24, -1):
+            painel.escalas["brilho"][0].set_value(valor)
+        painel.escalas["velocidade"][0].set_value(1)
+        aguardar()
+        assert len(envios) == 3 and list(envios[-1]) == ["barra"]
+        assert estados["barra"] == dict(stormctl.perfil_barra("breathing", "00ff00", 25, 1), apagado=False)
+        painel.reler.clicked()
+        aguardar()
+        assert painel.estados == estados and len(envios) == 3
+        for ligar in (False, True):
+            painel.chaves["teclado"].set_active(ligar)
+            aguardar()
+            assert estados["teclado"]["apagado"] != ligar and estados["teclado"]["keys"] == keys
+        painel.destino.set_active_id("teclado")
+        painel.perfil(False, str(exemplo))
+        aguardar()
+        assert painel.grupo == "wasd" and estados["barra"]["efeito"] == "breathing"
+        with TemporaryDirectory() as pasta:
+            salvo = Path(pasta) / "luz.json"
+            painel.perfil(True, str(salvo))
+            aguardar()
+            assert json.loads(salvo.read_text())["dispositivos"] == {"teclado": estados["teclado"]}
+        with patch.object(modulo, "executar", side_effect=ValueError("Operação recusada")):
+            painel.grupos["todas"].set_active(True)
+            painel.paletas["teclado"]["ffffff"].clicked()
+            aguardar()
+            assert painel.mensagem.get_text() == "Operação recusada"
+            assert painel.estados == estados and painel.controles.get_sensitive()
+        assert len(envios) == 6
+        painel.grupos["todas"].set_active(True)
+        cor = gui.Gdk.RGBA()
+        cor.parse("#123abc")
+        painel.personalizadas["teclado"].set_rgba(cor)
+        painel.personalizadas["teclado"].emit("color-set")
+        aguardar()
+        assert estados["teclado"]["background"] == "123abc" and not estados["teclado"]["keys"]
+        painel.grupos["wasd"].set_active(True)
+        painel.paletas["teclado"]["ff0000"].clicked()
+        aguardar()
+        assert estados["teclado"]["keys"] == dict.fromkeys(modulo.WASD, "ff0000")
+        assert estados["teclado"]["background"] == "000000"
+        assert estados["barra"]["efeito"] == "breathing"
+        gui.GLib.idle_add(lambda: next(d for d in gui.Gtk.Window.list_toplevels()
+                                       if isinstance(d, gui.Gtk.Dialog)).response(gui.Gtk.ResponseType.CANCEL))
+        painel.partida()
+        assert not painel.ocupado and not painel.pendentes and len(envios) == 8
+        testar_partida(gui, painel, aguardar)
+
+        # Limpar a seleção não pode produzir a escrita que apaga as teclas.
+        iniciais = dict(estados["teclado"]["keys"])
+        iniciais.update(dict.fromkeys(("esc", "ç", "num5"), "00ff00"))
+        iniciais.update(dict.fromkeys(("f1", "f2", "f3"), "00ffff"))
+        iniciais.update(dict.fromkeys(("j", "k", "l"), "ff6a00"))
+        estados["teclado"] = dict(estados["teclado"], keys=iniciais, brightness=50)
+        painel.carregar()
+        aguardar()
+        assert painel.grupo == "virtual"
+        antes = len(envios)
+        grupo = ("j", "k", "l", "ç")
+        for nome in grupo:
+            painel.teclas[nome].clicked()
+        painel.limpar.clicked()
+        aguardar()
+        assert not painel.selecao() and len(envios) == antes
+        assert painel.estados["teclado"]["keys"] == iniciais
+        for nome in grupo:
+            painel.teclas[nome].clicked()
+        painel.apagar.clicked()
+        aguardar()
+        apagadas = iniciais | dict.fromkeys(grupo, "000000")
+        assert estados["teclado"]["keys"] == apagadas and not painel.selecao()
+        extras = ("espaco", "enter", "num_enter")
+        for nome in extras:
+            painel.teclas[nome].clicked()
+        cor.parse("#ffd700")
+        painel.personalizadas["teclado"].set_rgba(cor)
+        painel.personalizadas["teclado"].emit("color-set")
+        aguardar()
+        assert estados["teclado"]["keys"] == apagadas | dict.fromkeys(extras, "ffd700")
+        assert estados["teclado"]["brightness"] == 50 and not painel.selecao()
+        assert [list(lote) for lote in envios[antes:]] == [["teclado"], ["teclado"]]
+    print("GTK OK · ABNT2, envio por dispositivo, perfis e recuperação")
 
 
 def exercise(storm):
@@ -19,11 +207,17 @@ def exercise(storm):
     with patch.object(gui, "set_perfil") as change, patch.object(gui.App, "criar_bandeja"):
         app = gui.App()
         app.set_application_id("co.rotalabs.AvellFan.TestStorm" if storm else "co.rotalabs.AvellFan.TestC62")
-        assert app.register(None)
-        w = gui.Janela(app)
+        with ExitStack() as stack:
+            if storm:
+                stack.enter_context(patch.object(gui.STORM, "conferir_modelo"))
+                stack.enter_context(patch.object(gui.LUZ, "CLI", sys.executable))
+            with patch.object(app, "atualizar", return_value=False):
+                assert app.register(None)
+            w = gui.Janela(app)
         panel = gui.PainelBandeja(app)
         if storm:
             assert not hasattr(w, "editor")
+            testar_iluminacao(gui, w)
             for profile, ac in (("equilibrado", False), ("desempenho", True), ("custom", True), (None, False)):
                 state = dict(temp_cpu=56, temp_gpu=40, fan1_pct=30, fan2_pct=40,
                              perfil=profile, tomada=ac) if profile else None

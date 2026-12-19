@@ -89,6 +89,10 @@ VERSION = getattr(core, "VERSION", "1.0")
 PERFIS_UI = [("auto", "Automático", "BIOS decide"), ("silencioso", "Silencioso", "Mínimo de ruído"),
              ("equilibrado", "Equilibrado", "Dia a dia"), ("maximo", "Máximo", "100% sempre")]
 if STORM:
+    caminho_luz = os.path.join(os.path.dirname(STORM.__file__), "iluminacao.py")
+    spec_luz = importlib.util.spec_from_file_location("storm_iluminacao", caminho_luz)
+    LUZ = importlib.util.module_from_spec(spec_luz)
+    spec_luz.loader.exec_module(LUZ)
     PERFIS_UI = [("economia", "Economia", "Office · LED verde"),
                  ("equilibrado", "Balanceado", "Game · LED azul"),
                  ("desempenho", "Desempenho", "Turbo · LED roxo")]
@@ -816,27 +820,16 @@ class Janela(Gtk.ApplicationWindow):
         self.info_storm.set_line_wrap(True)
         fans.pack_start(self.info_storm, False, False, 0)
         fans.pack_start(label("O firmware controla as ventoinhas. O PWM indica o comando enviado em porcentagem.", "muted"), False, False, 0)
-        caixa = cls(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12), "card")
-        caixa.pack_start(label("Teclado RGB e barra de luz", "h3"), False, False, 0)
-        caixa.pack_start(label("Ajuste as teclas, os efeitos da barra e a iluminação de partida no Avell Luz.", "muted"), False, False, 0)
-        def abrir(_):
-            try:
-                Gio.Subprocess.new(["/usr/bin/avell-luz-gui"], Gio.SubprocessFlags.NONE)
-            except GLib.Error as exc:
-                self.banner.show_msg(exc.message, "error")
-        botao = cls(Gtk.Button(label="Abrir Avell Luz"), "primary")
-        botao.set_halign(Gtk.Align.START)
-        botao.connect("clicked", abrir)
         try:
             STORM.conferir_modelo()
         except ValueError as exc:
-            botao.set_sensitive(False)
-            caixa.pack_start(label(str(exc), "muted"), False, False, 0)
-        if not os.access("/usr/bin/avell-luz-gui", os.X_OK):
-            botao.set_sensitive(False)
-            caixa.pack_start(label("Instale o pacote avell-luz para habilitar o controle.", "muted"), False, False, 0)
-        caixa.pack_start(botao, False, False, 0)
-        luz.pack_start(caixa, False, False, 0)
+            luz.pack_start(label(str(exc), "muted"), False, False, 0)
+            return
+        if not os.access(LUZ.CLI, os.X_OK):
+            luz.pack_start(label("Instale o pacote avell-luz para habilitar o controle.", "muted"), False, False, 0)
+            return
+        self.iluminacao = LUZ.Iluminacao(self, CORES_TECLADO)
+        luz.pack_start(self.iluminacao, False, False, 0)
 
     def criar_editor(self, root, pag_energia, pag_teclado):
         cur = cls(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12), "card")
@@ -1508,7 +1501,7 @@ class App(Gtk.Application):
         Gtk.Application.do_startup(self)
         Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", ESCURO)
         prov = Gtk.CssProvider()
-        prov.load_from_data(CSS.encode())
+        prov.load_from_data((CSS + (LUZ.CSS if STORM else "")).encode())
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), prov,
                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self.criar_bandeja()

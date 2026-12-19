@@ -5,7 +5,7 @@ umask 022
 cd "$(dirname "$(readlink -f "$0")")/.."
 VER=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' avell-fan)
 : "${VER:?versão ausente}"
-GUI_VER="${VER}+storm2"
+GUI_VER="${VER}+storm3"
 DKMS_DEB=avell-storm570-dkms_47-1+storm1_amd64.deb
 LUZ_DEB=avell-luz_0.2.0-1+storm1_amd64.deb
 mkdir -p dist/storm570
@@ -17,6 +17,7 @@ install -D -m 755 avell-fan "$R/usr/bin/avell-fan"
 install -D -m 755 avell-fan-gui "$R/usr/bin/avell-fan-gui"
 share="$R/usr/share/avell-fan"
 install -D -m 644 storm570/backend.py "$share/storm570/backend.py"
+install -m 644 storm570/iluminacao.py "$share/storm570/"
 install -d "$share"/{fonts,temas}
 install -m 644 fonts/* "$share/fonts/"
 install -m 644 temas/*.json "$share/temas/"
