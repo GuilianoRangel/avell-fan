@@ -61,5 +61,5 @@ int main(int argc, char **argv)
 			}
 		}
 	}
-	puts("V48 simulada. Recusas antes da escrita. T1 33/32, prazo, parada, temperatura e falha WMI com retorno integral.");
+	puts("V49 simulada. Recusas antes da escrita. T1 33/32, prazo, parada, temperatura e falha WMI com retorno integral.");
 }

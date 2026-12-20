@@ -607,5 +607,5 @@ static struct wmi_driver storm_driver = {
 };
 module_wmi_driver(storm_driver);
 MODULE_DESCRIPTION("Avell STORM 570 TI fan telemetry and bounded full-fan test");
-MODULE_VERSION("48");
+MODULE_VERSION("49");
 MODULE_LICENSE("GPL");

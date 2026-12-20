@@ -5,9 +5,9 @@ umask 022
 cd "$(dirname "$(readlink -f "$0")")/.."
 VER=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' avell-fan)
 : "${VER:?versão ausente}"
-GUI_VER="${VER}+storm4"
-DKMS_DEB=avell-storm570-dkms_48-1+storm1_amd64.deb
-LUZ_DEB=avell-luz_0.2.0-1+storm2_amd64.deb
+GUI_VER="${VER}+storm5"
+DKMS_DEB=avell-storm570-dkms_49-1+storm1_amd64.deb
+LUZ_DEB=avell-luz_0.2.0-1+storm3_amd64.deb
 mkdir -p dist/storm570
 R=$(mktemp -d)
 trap 'rm -rf "$R"' EXIT
@@ -43,7 +43,7 @@ Architecture: amd64
 Maintainer: GuilianoRangel <12092747+GuilianoRangel@users.noreply.github.com>
 Section: utils
 Priority: optional
-Depends: avell-storm570-dkms (>= 46-1), avell-storm570-dkms (<< 49), avell-luz (>= 0.2.0-1), power-profiles-daemon, python3 (>= 3.10), python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, pkexec
+Depends: avell-storm570-dkms (>= 46-1), avell-storm570-dkms (<< 50), avell-luz (>= 0.2.0-1), power-profiles-daemon, python3 (>= 3.10), python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, pkexec
 Conflicts: avell-fan
 Description: Avell Fan para STORM 570 TI NB004703 EC 1.14
  Integra perfis nativos, telemetria hwmon e Avell Luz sem o daemon tuxedo_io.

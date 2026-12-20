@@ -30,10 +30,10 @@ if [[ $controle_perfil != nova ]]; then
 else
     flock -n "$trava_ensaio" || { echo 'Outro ensaio está em execução.' >&2; exit 1; }
 fi
-[[ $(cat /sys/module/storm570_wmi/version) =~ ^4[678]$ && -r $node/fan_profile_state &&
+[[ $(cat /sys/module/storm570_wmi/version) =~ ^4[6789]$ && -r $node/fan_profile_state &&
    -e $node/fan_session_stop && $(cat /sys/class/dmi/id/product_sku) == NB004703 &&
    $(cat /sys/class/dmi/id/ec_firmware_release) == 1.14 ]] || {
-    echo 'Requer STORM NB004703, EC 1.14 e módulo V46, V47 ou V48.' >&2; exit 1
+    echo 'Requer STORM NB004703, EC 1.14 e módulo V46, V47, V48 ou V49.' >&2; exit 1
 }
 pasta_logs=../logs/linux/novos
 if [[ ${AVELL_CURVA_GTK:-0} == 1 || $PWD == /usr/share/avell-fan/storm570/linux ]]; then

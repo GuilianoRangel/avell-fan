@@ -122,7 +122,7 @@ class Storm(unittest.TestCase):
     def test_sonda_custom_bases(self):
         self.preparar_sonda()
         for nome, trio in (("GX", "20/04/01"), ("Linux de bancada", "20/00/04"),
-                           ("V47 após retomada", "08/00/80")):
+                           ("V47 após retomada", "08/00/80"), ("V48 ciclo nativo", "08/00/00")):
             for fase, inicio, fim in (("Office", "a0", "80"), ("Custom", "00", "c0")):
                 alvo = f"{inicio}/{trio}/{fim}"
                 self.seletores_sonda(alvo, "fe" if nome == "GX" else "00")
@@ -131,6 +131,11 @@ class Storm(unittest.TestCase):
                 self.assertEqual(texto.count("· coincide"), 1)
                 self.assertEqual("Curvas M4T1 · pré-condições observadas" in texto,
                                  alvo == "00/20/00/04/c0")
+        self.write("storm570_wmi/module/version", "49")
+        self.seletores_sonda("20/08/00/00/80")
+        texto = self.executar_sonda()
+        self.assertIn("divergências restantes para M4T1 · 07c5", texto)
+        self.assertNotIn("pré-condições observadas", texto)
         self.seletores_sonda("30/08/00/80/80")
         texto = self.executar_sonda()
         self.assertIn("V47 após retomada · Office a0/08/00/80/80 · diverge em 0751\n", texto)
@@ -138,6 +143,16 @@ class Storm(unittest.TestCase):
         self.assertNotIn("pré-condições observadas", texto)
         self.seletores_sonda("00/60/00/04/80")
         self.assertIn("Ensaio de flag 00/60/00/04/80 · pré-condições observadas", self.executar_sonda())
+
+    def test_diagnostico_rapido_sem_banco(self):
+        self.preparar_sonda()
+        self.seletores_sonda("20/08/00/00/80")
+        (self.root / "fan_control_state").unlink()
+        with (patch.object(ctl.sys, "argv", ["stormctl", "perfil", "diagnostico", "--seletores"]),
+              redirect_stdout(StringIO()) as saida):
+            ctl.main()
+        self.assertIn("divergências M4T1 em 0751, 07c5, 0727", saida.getvalue())
+        self.run.assert_not_called()
 
     def test_sonda_custom_guardas(self):
         self.preparar_sonda()
@@ -202,12 +217,12 @@ class Storm(unittest.TestCase):
         self.run.assert_not_called()
 
     def test_versao_do_modulo_carregado(self):
-        for numero in ("46", "47", "48"):
+        for numero in ("46", "47", "48", "49"):
             self.write("module/storm570_wmi/version", numero)
             with patch("builtins.print") as saida:
                 backend.main(["status"])
                 saida.assert_any_call(f"STORM 570 TI · NB004703 · EC 1.14 · storm570_wmi V{numero}")
-        for numero in ("45", "49", "47-rc1"):
+        for numero in ("45", "50", "49-rc1"):
             self.write("module/storm570_wmi/version", numero)
             with self.assertRaises(ValueError):
                 backend.estado()

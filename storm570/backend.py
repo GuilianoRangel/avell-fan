@@ -21,8 +21,8 @@ AJUDA = """Avell Fan · STORM 570 TI
   avell-fan luz                     abre o Avell Luz
   avell-fan luz rgb|teclado|barra|perfil-luz|welcome ...   comandos do Avell Luz
   avell-fan curva estado            consulta a sessão temporária
-  avell-fan curva diagnostico [--observar SEGUNDOS]  compara a base M4T1 sem escrita
-  avell-fan curva sonda-custom      compara as três bases de Custom em leitura
+  avell-fan curva diagnostico [--seletores | --observar SEGUNDOS]  compara a base M4T1 sem escrita
+  avell-fan curva sonda-custom      compara as quatro bases de Custom em leitura
   avell-fan curva aplicar ARQUIVO --minutos 1 --simular
   avell-fan fluidez estado          consulta os perfis opcionais (no clone)
   avell-fan versao
@@ -62,8 +62,8 @@ def conferir_modelo():
 
 def versao_modulo():
     versao = ler(SYS / "module" / DRIVER / "version")
-    if versao not in ("46", "47", "48"):
-        raise ValueError("Requer o módulo storm570_wmi V46, V47 ou V48. Consulte docs/STORM570.md.")
+    if versao not in ("46", "47", "48", "49"):
+        raise ValueError("Requer o módulo storm570_wmi V46, V47, V48 ou V49. Consulte docs/STORM570.md.")
     return versao
 
 

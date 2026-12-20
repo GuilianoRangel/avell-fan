@@ -1319,7 +1319,7 @@ class Janela(Gtk.ApplicationWindow):
             if sessao and sessao["phase"] != "idle":
                 self.info_storm.set_text(VENT.bloqueio(s, sessao))
             elif not s:
-                self.info_storm.set_text("Leitura indisponível. Confira o modelo, o módulo V46, V47 ou V48 e os perfis nativos.")
+                self.info_storm.set_text("Leitura indisponível. Confira o modelo, o módulo V46, V47, V48 ou V49 e os perfis nativos.")
             elif perfil == "custom":
                 self.info_storm.set_text("Modo personalizado ou ocupado. Use o botão físico para retomar um perfil nativo.")
             else:

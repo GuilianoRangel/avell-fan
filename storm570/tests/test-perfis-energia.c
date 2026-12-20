@@ -14,7 +14,8 @@ enum platform_profile_option { PLATFORM_PROFILE_LOW_POWER, PLATFORM_PROFILE_BALA
 
 struct wmi_device {
 	u8 ec[0x800];
-	unsigned int mode_reads, writes, split_reads;
+	unsigned int mode_reads, writes, split_reads, profile_reads;
+	bool toggle_profile;
 	bool change_split, fail_split;
 	bool changed, dropped;
 };
@@ -27,6 +28,8 @@ static int read_byte(struct wmi_device *dev, u16 addr, u8 *value)
 		if (dev->change_split)
 			dev->ec[addr] = 0x48;
 	}
+	if (addr == 0x0741 && ++dev->profile_reads == 2 && dev->toggle_profile)
+		dev->ec[addr] ^= 0x80;
 	*value = dev->ec[addr];
 	if (addr == 0x0751 && ++dev->mode_reads == 2 && dev->changed)
 		*value = 0x30;
@@ -114,6 +117,21 @@ static void check_unstable_selectors(void)
 	assert(dev.ec[0x0751] == 0x30 && dev.writes == 0);
 }
 
+static void check_profile_transition(void)
+{
+	/* Both selector sets are valid individually, never across the same write. */
+	for (int i = 0; i < 2; i++) {
+		struct wmi_device dev = {
+			.ec = { [0x0751] = 0x20, [0x0727] = 0x80,
+				[0x0741] = i ? 0x80 : 0, [0x07c5] = 0x08 },
+			.toggle_profile = true,
+		};
+		ac_online = 1;
+		assert(select_native_mode(&dev, PLATFORM_PROFILE_LOW_POWER) == -EAGAIN);
+		assert(!dev.writes && dev.ec[0x0751] == 0x20);
+	}
+}
+
 int main(void)
 {
 	struct wmi_device dev = { .ec = { [0x0751] = 0xa0, [0x0727] = 0x80,
@@ -125,7 +143,9 @@ int main(void)
 	check_cycle(0x68, 0x84);
 	check_cycle(0x60, 0x04);
 	check_cycle(0x08, 0x80);
+	check_cycle(0x08, 0x00);
 	check_unstable_selectors();
+	check_profile_transition();
 
 	/* Each mixed pair contains individually known values. */
 	assert(select_native_mode(&dev, PLATFORM_PROFILE_PERFORMANCE) == -EBUSY);
@@ -157,6 +177,6 @@ int main(void)
 	assert(select_native_mode(&dev, PLATFORM_PROFILE_BALANCED) == -EBUSY);
 	assert(select_native_mode(&dev, PLATFORM_PROFILE_PERFORMANCE) == -EBUSY);
 	assert(dev.writes == 0);
-	puts("Ciclos V40, V42, V43, V44, V45 e V47, estabilidade dos seletores e restrição de Turbo conferidos.");
+	puts("Ciclos V40, V42, V43, V44, V45, V47 e V49, estabilidade dos seletores e restrição de Turbo conferidos.");
 	return 0;
 }

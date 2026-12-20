@@ -65,6 +65,19 @@ def limites(curva, i):
     return max(OEM.PISO_OEM[i], curva[i - 1] if i else 0), curva[i + 1]
 
 
+def nivel_previsto(canal, temperatura, anterior):
+    """Simula a histerese da tabela editada. O primeiro ponto segue a subida."""
+    if type(temperatura) is not int or not 0 < temperatura < 255:
+        return None
+    tabela = OEM.LIMIARES[canal]
+    nivel = anterior if anterior is not None else 0
+    while nivel < 10 and temperatura >= tabela[nivel]:
+        nivel += 1
+    while nivel > 0 and temperatura <= tabela[16 + nivel]:
+        nivel -= 1
+    return nivel
+
+
 def bloqueio(estado, sessao):
     if not sessao:
         return "Sessão indisponível. Confira o módulo WMI."
@@ -200,6 +213,12 @@ class Grafico(Gtk.DrawingArea):
             for i, valor in enumerate(valores[:11]):
                 cr.line_to(*self.xy(i, valor))
 
+        nivel = p.niveis[p.canal]
+        if nivel is not None:
+            x, y = self.xy(nivel, 100)
+            tinta(cor, .13)
+            cr.rectangle(x - 14, y, 28, self.xy(nivel, 0)[1] - y)
+            cr.fill()
         cr.set_line_width(1)
         for v in (0, 25, 50, 75, 100):
             x, y = self.xy(0, v)
@@ -255,6 +274,8 @@ class Painel(Gtk.Box):
         self.salvas = deepcopy(self.padrao)
         self.curvas = deepcopy(self.salvas)
         self.canal = "CPU"
+        self.niveis = dict.fromkeys(CANAIS)
+        self.previa = {}
         self.nome = MODELO.stem
         self.connect("destroy", self.destruir)
         topo = adicionar(self, Gtk.Box(spacing=12))
@@ -265,6 +286,9 @@ class Painel(Gtk.Box):
             titulo.set_markup(f'<span foreground="{tema[canal.lower()]}">●</span>  {canal}')
             adicionar(caixa, titulo)
             self.telemetria[canal] = adicionar(caixa, texto("—", "mono"))
+            self.previa[canal] = adicionar(caixa, texto("—", "ink2"))
+            self.previa[canal].set_tooltip_text(
+                "Estimativa da curva do editor com a temperatura atual. O PWM vem do controlador.")
         self.editor = adicionar(self, estilo(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9), "card"))
         linha = adicionar(self.editor, Gtk.Box(spacing=12))
         adicionar(linha, texto("Curva", "h3"))
@@ -294,6 +318,14 @@ class Painel(Gtk.Box):
         self.faixa = adicionar(linha, texto(""), True)
         self.restaurar = adicionar(linha, botao("Restaurar padrão", self.padrao_canal, "ghost"))
         self.desfazer = adicionar(linha, botao("Desfazer", self.reverter))
+        linha = adicionar(self.editor, Gtk.Box(spacing=8))
+        adicionar(linha, texto("Mínimo do canal", "ink2"))
+        self.minimo = adicionar(linha, Gtk.SpinButton.new_with_range(0, 100, 1))
+        self.minimo.set_numeric(True)
+        self.minimo.get_accessible().set_name("Mínimo do canal em porcentagem")
+        adicionar(linha, texto("%", "ink2"))
+        self.elevar = adicionar(linha, botao("Elevar mínimo", self.elevar_minimo))
+        adicionar(linha, texto("Eleva só os pontos abaixo do valor. Edição local."))
         adicionar(self.editor, Gtk.Separator())
         linha = adicionar(self.editor, Gtk.Box(spacing=8))
         self.arquivo = adicionar(linha, texto("", "ink2"), True)
@@ -309,6 +341,8 @@ class Painel(Gtk.Box):
         sessao = adicionar(self, estilo(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10), "card"))
         linha = adicionar(sessao, Gtk.Box(spacing=8))
         adicionar(linha, texto("Controle temporário", "h3"), True)
+        self.verificar = adicionar(linha, botao("Verificar seletores", self.verificar_base))
+        self.verificar.set_tooltip_text("Compara o modo atual com M4T1 sem ler a tabela nem gravar no controlador.")
         self.tempo = adicionar(linha, Gtk.ComboBoxText())
         for n in range(1, 6):
             self.tempo.append_text(f"{n} min")
@@ -330,6 +364,7 @@ class Painel(Gtk.Box):
     def trocar(self, botao, canal):
         if botao.get_active():
             self.canal = canal
+            self.minimo.set_value(self.valores[0])
             self.grafico.arraste = None
             self.atualizar_ponto()
 
@@ -353,21 +388,38 @@ class Painel(Gtk.Box):
         self.desfazer.set_sensitive(alterada)
         self.restaurar.set_sensitive(self.valores != self.padrao[self.canal])
         self.arquivo.set_text(self.nome + ("  ·  alterações pendentes" if alterada else ""))
+        self.mostrar_previa()
+
+    def mostrar_previa(self):
+        for canal, nivel in self.niveis.items():
+            valor = "—" if nivel is None else f"T{nivel} · {self.curvas[canal][nivel]}%"
+            self.previa[canal].set_text(f"Prévia {valor}")
         self.grafico.queue_draw()
+
+    def elevar_minimo(self):
+        piso = self.minimo.get_value_as_int()
+        self.curvas[self.canal] = [max(piso, valor) for valor in self.valores]
+        self.minimo.set_value(self.valores[0])
+        self.atualizar_ponto()
+        self.resultado.set_text(f"Mínimo no editor · {self.canal} {self.valores[0]}%")
 
     def editar(self, campo):
         if not self.sincronizando:
             self.valores[self.ponto.get_active()] = campo.get_value_as_int()
+            if self.ponto.get_active() == 0:
+                self.minimo.set_value(self.valores[0])
             self.atualizar_edicao()
             self.resultado.set_text("Edição local. Salve as duas curvas ou simule os valores.")
 
     def padrao_canal(self):
         self.curvas[self.canal] = self.padrao[self.canal].copy()
+        self.minimo.set_value(self.valores[0])
         self.atualizar_ponto()
         self.resultado.set_text(f"Curva padrão da {self.canal} carregada no editor.")
 
     def reverter(self):
         self.curvas = deepcopy(self.salvas)
+        self.minimo.set_value(self.valores[0])
         self.atualizar_ponto()
         self.resultado.set_text("Edições desfeitas nos dois canais.")
 
@@ -396,6 +448,7 @@ class Painel(Gtk.Box):
                     return
                 self.curvas = novas
             self.salvas = deepcopy(self.curvas)
+            self.minimo.set_value(self.valores[0])
             self.nome = caminho.stem
             self.atualizar_ponto()
             self.resultado.set_text("Curvas salvas." if gravar else "Curvas abertas apenas no editor.")
@@ -421,12 +474,17 @@ class Painel(Gtk.Box):
         for n, canal in enumerate(CANAIS, 1):
             valor = "—" if not estado else f"{estado['temp_'+canal.lower()]} °C    ·    PWM {estado[f'fan{n}_pct']}%"
             self.telemetria[canal].set_text(valor)
+            temperatura = estado.get("temp_" + canal.lower()) if estado else None
+            self.niveis[canal] = nivel_previsto(canal, temperatura, self.niveis[canal])
+        self.mostrar_previa()
         self.botoes()
 
     def botoes(self):
         motivo = bloqueio(self.estado, self.sessao)
         self.aviso.set_text(motivo or "Modo personalizado. A base será verificada antes da aplicação.")
         self.aplicar.set_sensitive(not motivo and not self.ocupado and not self.parando)
+        self.verificar.set_sensitive(bool(self.sessao and self.sessao["phase"] == "idle"
+                                         and not self.ocupado and not self.parando))
         ativa = self.sessao and self.sessao["phase"] == "active"
         pode_parar = ativa and 0 < int(self.sessao["checks"]) < int(self.sessao["total"])
         self.parar.set_sensitive(bool(pode_parar and not self.parando))
@@ -449,12 +507,17 @@ class Painel(Gtk.Box):
             tentativa = self.sessao["attempt"]
             self.operar(lambda: encerrar(tentativa), True)
 
-    def operar(self, tarefa, parar):
+    def verificar_base(self):
+        if self.verificar.get_sensitive():
+            self.operar(lambda: executar("perfil", "diagnostico", "--seletores").strip(),
+                        False, "Lendo os seletores do controlador…")
+
+    def operar(self, tarefa, parar, mensagem=None):
         if parar:
             self.parando = True
         else:
             self.ocupado = True
-        self.resultado.set_text("Solicitando retorno…" if parar else "Validando as curvas…")
+        self.resultado.set_text(mensagem or ("Solicitando retorno…" if parar else "Validando as curvas…"))
         self.botoes()
 
         def fim(mensagem):

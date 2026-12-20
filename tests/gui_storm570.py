@@ -58,6 +58,45 @@ def testar_ventoinhas(gui, w):
     idle = dict(phase="idle", checks="0", total="0", attempt="0")
     w.secoes["curvas"].set_active(True)
     w.atualizar(estado, idle)
+    assert painel.niveis == {"CPU": 2, "GPU": 0}
+    assert "T2 · 35%" in painel.previa["CPU"].get_text()
+    for temp, esperado in [(51, 2), (50, 1), (51, 1), (52, 2), (85, 10), (0, None), (46, 0)]:
+        painel.atualizar(dict(estado, temp_cpu=temp), idle)
+        assert painel.niveis == {"CPU": esperado, "GPU": 0}
+    painel.atualizar(dict(estado, temp_cpu=48, temp_gpu=46), idle)
+    assert painel.niveis == {"CPU": 1, "GPU": 1}
+    with patch.object(vent, "executar") as cli:
+        painel.minimo.set_value(42)
+        painel.elevar.clicked()
+        assert painel.valores[:5] == [42, 42, 42, 42, 50]
+        assert painel.curvas["GPU"] == painel.padrao["GPU"]
+        assert "T1 · 42%" in painel.previa["CPU"].get_text()
+        painel.minimo.set_value(31)
+        painel.elevar.clicked()
+        assert painel.valores[0] == painel.minimo.get_value_as_int() == 42
+        painel.abas["GPU"].set_active(True)
+        assert painel.minimo.get_value_as_int() == 30
+        painel.ponto.set_active(0)
+        painel.percentual.set_value(32)
+        assert painel.minimo.get_value_as_int() == 32
+        painel.minimo.set_value(55)
+        painel.elevar.clicked()
+        assert painel.valores[:7] == [55] * 6 + [60]
+        assert painel.curvas["CPU"][0] == 42
+        painel.abas["CPU"].set_active(True)
+        painel.ponto.set_active(1)
+        painel.desfazer.clicked()
+        assert painel.curvas == painel.padrao
+        cli.assert_not_called()
+        cli.return_value = "seletores lidos"
+        painel.verificar.clicked()
+        prazo = time.monotonic() + 3
+        while painel.ocupado:
+            assert time.monotonic() < prazo
+            gui.GLib.MainContext.default().iteration(False)
+            time.sleep(.005)
+        cli.assert_called_once_with("perfil", "diagnostico", "--seletores")
+        assert painel.resultado.get_text() == "seletores lidos"
     assert not painel.aplicar.get_sensitive() and not painel.parar.get_sensitive()
     assert "29%" in painel.telemetria["CPU"].get_text() and w.radios["desempenho"].get_active()
     assert painel.valores[1] == 30
@@ -117,6 +156,7 @@ def testar_ventoinhas(gui, w):
         assert not painel.aplicar.get_sensitive()
     for fase, checks in (("recovery", "1"), ("active", "0"), ("active", "1"), ("active", "6")):
         w.atualizar(custom, dict(phase=fase, checks=checks, total="6", attempt="7"))
+        assert not painel.verificar.get_sensitive()
         assert not painel.aplicar.get_sensitive() and not any(b.get_sensitive() for b in w.radios.values())
         assert painel.parar.get_sensitive() == (fase == "active" and checks == "1")
     painel.restaurar.clicked()

@@ -760,6 +760,7 @@ BASES_CUSTOM = {
     "GX": ("20", "04", "01"),
     "Linux de bancada": ("20", "00", "04"),
     "V47 após retomada": ("08", "00", "80"),
+    "V48 ciclo nativo": ("08", "00", "00"),
 }
 
 
@@ -767,8 +768,8 @@ def contexto_custom():
     if (WMI / "driver").resolve().name != "storm570_wmi":
         raise ValueError("Vínculo WMI inesperado.")
     versao = (WMI / "driver/module/version").read_text().strip()
-    if versao not in ("47", "48"):
-        raise ValueError("A comparação requer a V47 ou V48.")
+    if versao not in ("47", "48", "49"):
+        raise ValueError("A comparação requer a V47, V48 ou V49.")
     if (WMI / "fan_curve_phase").read_text().strip() != "idle":
         raise ValueError("A comparação requer a fase idle.")
     fonte = AC_ONLINE.read_text().strip()
@@ -1236,10 +1237,12 @@ def adicionar_comandos_bancada(commands):
     controle = commands.add_parser("perfil", help="controla perfis temporários de ventoinhas em porcentagem")
     acoes = controle.add_subparsers(dest="acao_perfil", required=True)
     acoes.add_parser("estado", help="consulta a fase do driver, a tentativa e as últimas medições")
-    acoes.add_parser("sonda-custom", help="compara as três bases de entrada e saída de Custom, somente leitura")
+    acoes.add_parser("sonda-custom", help="compara as quatro bases de entrada e saída de Custom, somente leitura")
     diagnostico = acoes.add_parser("diagnostico", help="compara seletores e tabela com a base M4T1, sem escrita")
-    diagnostico.add_argument("--observar", type=int, default=0, metavar="SEGUNDOS",
-                             help="acompanha só os seletores por até 900 segundos, sem ler a tabela")
+    leitura_curta = diagnostico.add_mutually_exclusive_group()
+    leitura_curta.add_argument("--seletores", action="store_true", help="consulta única sem ler a tabela")
+    leitura_curta.add_argument("--observar", type=int, default=0, metavar="SEGUNDOS",
+                               help="acompanha só os seletores por até 900 segundos, sem ler a tabela")
     automatico = acoes.add_parser("automatico", help="devolve as curvas ao firmware e confere o retorno")
     automatico.add_argument("--tentativa", help="aceita apenas o identificador informado")
     aplicar = acoes.add_parser("aplicar", help="aplica as duas curvas até o fim do prazo")
@@ -1407,7 +1410,10 @@ def main(*, ajudante=False, iluminacao=False):
         if args.acao_perfil == "aplicar":
             aplicar_perfil(args)
         elif args.acao_perfil == "diagnostico":
-            observar_curvas(args.observar)
+            if args.seletores:
+                print(diagnostico_curvas(completo=False))
+            else:
+                observar_curvas(args.observar)
         elif args.acao_perfil == "sonda-custom":
             sonda_custom()
         elif args.acao_perfil == "automatico":

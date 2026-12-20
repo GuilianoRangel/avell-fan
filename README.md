@@ -2,14 +2,14 @@
 
 [![Release](https://img.shields.io/github/v/release/rotalabsco/avell-fan)](https://github.com/rotalabsco/avell-fan/releases/latest) [![CI](https://github.com/rotalabsco/avell-fan/actions/workflows/ci.yml/badge.svg)](https://github.com/rotalabsco/avell-fan/actions/workflows/ci.yml) [![Licença](https://img.shields.io/badge/licen%C3%A7a-GPL--3.0-blue)](LICENSE)
 
-**[Página do projeto](https://rotalabs.co/br/labs/avell-fan)** · **[Baixar o .deb](https://github.com/rotalabsco/avell-fan/releases/latest/download/avell-fan_all.deb)** · um projeto [Rota.Labs](https://rotalabs.co/br/labs)
+**[Página do projeto](https://rotalabs.co/br/labs/avell-fan)** · **[Baixar o .deb do C62](https://github.com/rotalabsco/avell-fan/releases/latest/download/avell-fan_all.deb)** · um projeto [Rota.Labs](https://rotalabs.co/br/labs)
 
 Controle das ventoinhas (fans/coolers), da bateria e do teclado RGB de notebooks **Avell** no **Linux** (Ubuntu, Linux Mint e derivados). Tem perfis prontos, curva editável e ícone na bandeja. Funciona em notebooks com chassi **Uniwill / Tongfang**, onde o botão de fan e o Control Center só existem no Windows.
 
 ![Janela do Avell Fan: perfis, temperaturas, gráfico e editor de curva](docs/janela.png)
 <sub>Captura com dados de exemplo.</sub>
 
-> **STORM 570 TI NB004703, EC 1.14** — siga o [guia do STORM](docs/STORM570.md) para instalar a variante WMI e consultar os [resultados da V47](docs/STORM570.md#resultados-da-v47). O pacote genérico acima e os procedimentos do C62 abaixo usam outro controlador. Os [perfis de fluidez do Ubuntu](storm570/perfis-fluidez/README.md) são opcionais.
+> **STORM 570 TI NB004703, EC 1.14** — siga o [guia do STORM](docs/STORM570.md) para instalar a variante WMI e consultar os [resultados da V49](docs/STORM570.md#resultados-da-v49). O pacote genérico acima e os procedimentos do C62 abaixo usam outro controlador. Os [perfis de fluidez do Ubuntu](storm570/perfis-fluidez/README.md) são opcionais.
 
 ## Por que existe
 
@@ -38,7 +38,7 @@ O Avell Fan troca o Control Center por um serviço com interface própria:
 | Modelo | Status |
 |---|---|
 | Avell C62 LIV (i7‑10750H, RTX 2060) | ✅ testado: fans, perfis, limite de carga, botão de modo e luz do botão |
-| [Avell STORM 570 TI NB004703](docs/STORM570.md) | Experimental · sensores e PWM, perfis nativos, botão físico, teclado RGB por tecla, barra e editor de curvas com simulação. [V48 e testes de bancada](docs/STORM570.md#v48-em-desenvolvimento). |
+| [Avell STORM 570 TI NB004703](docs/STORM570.md) | Experimental · sensores e PWM, perfis nativos, botão físico, teclado RGB por tecla, barra e editor de curvas com simulação. [Validação e limites](docs/STORM570.md#resultados-da-v49). |
 | Outros Avell com BIOS Uniwill | ❓ provável, não testado |
 | Outros notebooks com chassi Uniwill/Tongfang | ❓ provável, não testado |
 

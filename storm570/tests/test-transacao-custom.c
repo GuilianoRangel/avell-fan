@@ -4,7 +4,7 @@
 #include "ec-curvas.h"
 
 enum { MODE = 0x0751, FLAGS = 0x0727, BANK = 0x0f00 };
-enum fixture { GX, LINUX, V47 };
+enum fixture { GX, LINUX, V47, V48, FIXTURES };
 enum order { FLAG_FIRST, MODE_FIRST };
 
 struct image {
@@ -47,8 +47,9 @@ static unsigned int pmsc(void)
 
 static void prepare(struct transaction *tx, enum fixture fixture, enum order order)
 {
-	setup(0xa0, fixture == V47 ? 0x08 : 0x20,
-	      fixture == GX ? 1 : fixture == V47 ? 0x80 : 4, 0x80);
+	static const u8 split[FIXTURES] = { [GX] = 0x20, [LINUX] = 0x20, [V47] = 0x08, [V48] = 0x08 };
+	static const u8 profile[FIXTURES] = { [GX] = 1, [LINUX] = 4, [V47] = 0x80, [V48] = 0 };
+	setup(0xa0, split[fixture], profile[fixture], 0x80);
 	if (fixture == GX) {
 		/* Canary contents, not a claim about the active GX curve. */
 		w->ec[0x07c6] = 4;
@@ -261,10 +262,10 @@ static void persistent_failures(enum order order)
 static void interruptions(enum order order)
 {
 	struct transaction tx;
-	for (enum fixture f = GX; f <= V47; f++) {
+	for (enum fixture f = GX; f < FIXTURES; f++) {
 		if (f == LINUX)
 			continue;
-		/* Even after reaching 00/c0, neither base permits curve staging. */
+		/* Even after reaching 00/c0, these bases do not permit curve staging. */
 		prepare(&tx, f, order);
 		assert(cycle(&tx, true) == -EBUSY && !w->activations && w->writes == 4);
 		recovered(&tx);
@@ -330,7 +331,7 @@ int main(void)
 	prepare_command(NULL);
 	unsigned int count = 0;
 	for (enum order order = FLAG_FIRST; order <= MODE_FIRST; order++) {
-		for (enum fixture f = GX; f <= V47; f++)
+		for (enum fixture f = GX; f < FIXTURES; f++)
 			count += sweep(f, order);
 		persistent_failures(order);
 		interruptions(order);
